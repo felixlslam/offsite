@@ -121,6 +121,9 @@ export function Frontpage() {
               <form onSubmit={handleJoinSubmit} className="space-y-3 pt-2">
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <input
+                    id="join-code-input"
+                    name="joinCode"
+                    aria-label="Session code or join link"
                     type="text"
                     value={joinCode}
                     onChange={(e) => {
@@ -184,6 +187,9 @@ export function Frontpage() {
 
               <div className="space-y-3 pt-1">
                 <input
+                  id="session-title-input"
+                  name="title"
+                  aria-label="Offsite title"
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -191,6 +197,9 @@ export function Frontpage() {
                   className="w-full rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-sm font-semibold text-white placeholder:text-indigo-200/80 focus:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white/40"
                 />
                 <input
+                  id="session-description-input"
+                  name="description"
+                  aria-label="Optional subtitle or agenda summary"
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -273,7 +282,7 @@ export function Frontpage() {
                           <button
                             type="button"
                             onClick={() => navigate(`/admin/${s.id}`)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-3 py-2 min-h-9 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
                           >
                             <ShieldCheck className="w-3.5 h-3.5" />
                             Admin
@@ -282,7 +291,7 @@ export function Frontpage() {
                         <button
                           type="button"
                           onClick={() => navigate(`/join/${s.id}`)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                          className="px-3.5 py-2 min-h-9 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                         >
                           Join
                         </button>

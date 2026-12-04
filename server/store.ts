@@ -135,6 +135,32 @@ export class SessionStore {
     return pub;
   }
 
+  public toPublicSessionForViewer(
+    session: Session,
+    viewer: { role: 'admin' } | { role: 'member'; memberId?: string }
+  ): PublicSession {
+    const { adminKey: _adminKey, ...pub } = session;
+    if (viewer.role === 'admin') {
+      return pub;
+    }
+    return {
+      ...pub,
+      slides: pub.slides.map((slide) => {
+        if (slide.type !== 'feedback' || slide.showResultsLive) {
+          return slide;
+        }
+        const redactedResponses: typeof slide.responses = {};
+        for (const [mId, sub] of Object.entries(slide.responses)) {
+          redactedResponses[mId] =
+            viewer.memberId && mId === viewer.memberId
+              ? sub
+              : { ...sub, answers: {} };
+        }
+        return { ...slide, responses: redactedResponses };
+      }),
+    };
+  }
+
   public toSummary(session: Session): SessionSummary {
     return {
       id: session.id,
@@ -308,11 +334,13 @@ export class SessionStore {
             height: 210,
             zIndex: 2,
             orientation: 'horizontal',
+            granularity: 'quarter',
             title: 'Key Delivery Milestones',
             events: [
               {
                 id: randomUUID(),
                 date: 'Q4 2025',
+                rawValue: '2025-Q4',
                 title: 'Core v2 Launch',
                 description: 'Real-time sync engine & 99.95% uptime',
                 status: 'done',
@@ -321,6 +349,7 @@ export class SessionStore {
               {
                 id: randomUUID(),
                 date: 'Q1 2026',
+                rawValue: '2026-Q1',
                 title: 'AI Co-Pilot',
                 description: 'Automated summaries & workflow templates',
                 status: 'current',
@@ -329,6 +358,7 @@ export class SessionStore {
               {
                 id: randomUUID(),
                 date: 'Q2 2026',
+                rawValue: '2026-Q2',
                 title: 'Enterprise SSO',
                 description: 'SAML, SCIM & audit trail controls',
                 status: 'upcoming',
@@ -337,6 +367,7 @@ export class SessionStore {
               {
                 id: randomUUID(),
                 date: 'Q3 2026',
+                rawValue: '2026-Q3',
                 title: 'Global Edge',
                 description: 'Multi-region EU/APAC low-latency pods',
                 status: 'upcoming',
@@ -429,8 +460,9 @@ export class SessionStore {
             kind: 'text',
           },
         ],
-        showResultsLive: true,
+        showResultsLive: false,
         isLocked: false,
+        activeQuestionIndex: 0,
         responses: {},
       },
       {

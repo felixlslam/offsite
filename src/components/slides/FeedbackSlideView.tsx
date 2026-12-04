@@ -2,6 +2,8 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Eye,
   EyeOff,
@@ -11,19 +13,166 @@ import {
   Star,
   Trash2,
   Unlock,
+  Users,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   SLIDE_THEMES,
   type FeedbackQuestion,
   type FeedbackQuestionKind,
   type FeedbackSlide,
+  type FeedbackSubmission,
+  type Member,
+  type SlideThemeConfig,
 } from '../../../shared/types';
 import { AvatarBadge } from '../AvatarBadge';
+
+function QuestionResultsCard({
+  question,
+  index,
+  submissions,
+  theme,
+}: {
+  question: FeedbackQuestion;
+  index: number;
+  submissions: FeedbackSubmission[];
+  theme: SlideThemeConfig;
+}) {
+  if (question.kind === 'rating') {
+    const values = submissions
+      .map((s) => Number(s.answers[question.id]))
+      .filter((n) => n >= 1 && n <= 5);
+    const avg =
+      values.length > 0 ? (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1) : '—';
+
+    return (
+      <div
+        className={`rounded-2xl border p-5 md:p-6 space-y-4 ${theme.surfaceClass} ${theme.borderClass}`}
+      >
+        <div className="flex items-center justify-between gap-4">
+          <p className="font-bold text-lg md:text-xl">
+            <span className="opacity-50 mr-2">Q{index + 1}.</span>
+            {question.prompt}
+          </p>
+          <div className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-400/20 text-amber-500 font-extrabold text-base shrink-0">
+            <Star className="w-4 h-4 fill-amber-400" />
+            <span>{avg}</span>
+            <span className="text-xs font-medium opacity-75">({values.length})</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-5 gap-2.5">
+          {[1, 2, 3, 4, 5].map((star) => {
+            const count = values.filter((v) => v === star).length;
+            const pct = values.length > 0 ? Math.round((count / values.length) * 100) : 0;
+            return (
+              <div key={star} className="space-y-1 text-center">
+                <div className="h-20 rounded-xl bg-black/10 flex items-end overflow-hidden p-1.5">
+                  <div
+                    className="w-full rounded-lg bg-amber-400 transition-all duration-500"
+                    style={{ height: `${Math.max(pct, count > 0 ? 12 : 0)}%` }}
+                  />
+                </div>
+                <p className="text-xs font-bold">
+                  {star}★ <span className="opacity-60">({count})</span>
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (question.kind === 'choice') {
+    const chosen = submissions
+      .map((s) => s.answers[question.id])
+      .filter((v): v is string => typeof v === 'string' && v.length > 0);
+
+    return (
+      <div
+        className={`rounded-2xl border p-5 md:p-6 space-y-4 ${theme.surfaceClass} ${theme.borderClass}`}
+      >
+        <p className="font-bold text-lg md:text-xl">
+          <span className="opacity-50 mr-2">Q{index + 1}.</span>
+          {question.prompt}
+        </p>
+        <div className="space-y-2.5">
+          {(question.options ?? []).map((opt) => {
+            const count = chosen.filter((c) => c === opt).length;
+            const pct = chosen.length > 0 ? Math.round((count / chosen.length) * 100) : 0;
+            return (
+              <div key={opt} className="space-y-1">
+                <div className="flex justify-between text-sm font-semibold">
+                  <span>{opt}</span>
+                  <span>
+                    {count} ({pct}%)
+                  </span>
+                </div>
+                <div className="h-3 rounded-full bg-black/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-indigo-500 transition-all duration-500"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  const textAnswers = submissions
+    .map((s) => ({
+      memberId: s.memberId,
+      memberName: s.memberName,
+      avatarId: s.avatarId,
+      text: String(s.answers[question.id] ?? '').trim(),
+    }))
+    .filter((item) => item.text.length > 0);
+
+  return (
+    <div
+      className={`rounded-2xl border p-5 md:p-6 space-y-4 ${theme.surfaceClass} ${theme.borderClass}`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <p className="font-bold text-lg md:text-xl">
+          <span className="opacity-50 mr-2">Q{index + 1}.</span>
+          {question.prompt}
+        </p>
+        <span className={`text-xs font-semibold shrink-0 ${theme.mutedTextClass}`}>
+          {textAnswers.length} {textAnswers.length === 1 ? 'answer' : 'answers'}
+        </span>
+      </div>
+      {textAnswers.length === 0 ? (
+        <p className={`text-sm ${theme.mutedTextClass}`}>No written responses yet.</p>
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-3">
+          {textAnswers.map((ans) => (
+            <div
+              key={ans.memberId}
+              className={`rounded-xl border p-4 ${theme.borderClass} bg-black/5 animate-slide-in`}
+            >
+              <div className="flex items-center gap-2 mb-2">
+                <AvatarBadge avatarId={ans.avatarId} size="xs" />
+                <span className="text-xs font-bold">{ans.memberName}</span>
+              </div>
+              <p className="text-sm md:text-base leading-relaxed whitespace-pre-wrap break-words">
+                {ans.text}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function FeedbackSlideView({
   slide,
   mode,
+  members = [],
   currentMemberId,
   onChangeSlide,
   onSubmitFeedback,
@@ -31,6 +180,7 @@ export function FeedbackSlideView({
 }: {
   slide: FeedbackSlide;
   mode: 'edit' | 'present' | 'member';
+  members?: Member[];
   currentMemberId?: string;
   onChangeSlide?: (next: FeedbackSlide) => void;
   onSubmitFeedback?: (answers: Record<string, string | number>) => void;
@@ -38,6 +188,7 @@ export function FeedbackSlideView({
     showResultsLive?: boolean;
     isLocked?: boolean;
     resetResponses?: boolean;
+    activeQuestionIndex?: number;
   }) => void;
 }) {
   const theme = SLIDE_THEMES[slide.theme] ?? SLIDE_THEMES.light;
@@ -47,13 +198,32 @@ export function FeedbackSlideView({
     existingSubmission?.answers ?? {}
   );
   const [justSaved, setJustSaved] = useState(false);
-  const [memberTab, setMemberTab] = useState<'form' | 'results'>('form');
+  const [memberTab, setMemberTab] = useState<'form' | 'results'>(
+    slide.showResultsLive ? 'results' : 'form'
+  );
+  const [presenterViewMode, setPresenterViewMode] = useState<'per-question' | 'all'>('per-question');
+  const prevRevealedRef = useRef(slide.showResultsLive);
 
   useEffect(() => {
     setDraftAnswers(existingSubmission?.answers ?? {});
   }, [slide.id, existingSubmission]);
 
+  // Automatically bring everyone onto the revealed feedback screen when Admin clicks Show Feedback
+  useEffect(() => {
+    if (slide.showResultsLive && !prevRevealedRef.current) {
+      setMemberTab('results');
+    } else if (!slide.showResultsLive && prevRevealedRef.current) {
+      setMemberTab('form');
+    }
+    prevRevealedRef.current = slide.showResultsLive;
+  }, [slide.showResultsLive]);
+
   const submissions = Object.values(slide.responses);
+  const onlineMembersCount = members.filter((m) => m.online).length;
+  const safeQuestionIdx = Math.max(
+    0,
+    Math.min(Math.max(0, slide.questions.length - 1), slide.activeQuestionIndex ?? 0)
+  );
 
   if (mode === 'edit' && onChangeSlide) {
     const addQuestion = (kind: FeedbackQuestionKind) => {
@@ -345,7 +515,11 @@ export function FeedbackSlideView({
   }
 
   // Member & Presenter Views
-  const showResultsDashboard = mode === 'present' || (mode === 'member' && memberTab === 'results');
+  const showResultsDashboard =
+    (mode === 'present' && slide.showResultsLive) ||
+    (mode === 'member' && slide.showResultsLive && memberTab === 'results');
+
+  const activeQuestion = slide.questions[safeQuestionIdx];
 
   return (
     <div
@@ -355,10 +529,10 @@ export function FeedbackSlideView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/25 text-xs font-bold uppercase tracking-wider">
             <ClipboardList className="w-3.5 h-3.5" />
-            Feedback Check-In
+            Feedback Session
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {slide.isLocked && (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-500 text-xs font-semibold">
                 <Lock className="w-3.5 h-3.5" />
@@ -366,13 +540,47 @@ export function FeedbackSlideView({
               </span>
             )}
             <span
-              className={`px-3 py-1 rounded-full text-xs font-semibold border ${theme.surfaceClass} ${theme.borderClass}`}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${theme.surfaceClass} ${theme.borderClass}`}
             >
-              {submissions.length} {submissions.length === 1 ? 'response' : 'responses'}
+              <Users className="w-3.5 h-3.5 opacity-70" />
+              {submissions.length}
+              {onlineMembersCount > 0 ? ` / ${onlineMembersCount} answered` : ' answered'}
             </span>
+
+            {mode === 'present' && slide.showResultsLive && (
+              <div className="inline-flex rounded-xl bg-black/10 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPresenterViewMode('per-question')}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                    presenterViewMode === 'per-question' ? 'bg-white text-slate-900 shadow-2xs' : ''
+                  }`}
+                >
+                  Per Question
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPresenterViewMode('all')}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                    presenterViewMode === 'all' ? 'bg-white text-slate-900 shadow-2xs' : ''
+                  }`}
+                >
+                  All Questions
+                </button>
+              </div>
+            )}
 
             {mode === 'member' && slide.showResultsLive && (
               <div className="inline-flex rounded-xl bg-black/10 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setMemberTab('results')}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                    memberTab === 'results' ? 'bg-white text-slate-900 shadow-2xs' : ''
+                  }`}
+                >
+                  Screen Results
+                </button>
                 <button
                   type="button"
                   onClick={() => setMemberTab('form')}
@@ -382,37 +590,121 @@ export function FeedbackSlideView({
                 >
                   My Answers
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setMemberTab('results')}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                    memberTab === 'results' ? 'bg-white text-slate-900 shadow-2xs' : ''
-                  }`}
-                >
-                  Live Results
-                </button>
               </div>
             )}
           </div>
         </div>
 
-        <div>
-          <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">{slide.title}</h2>
-          {slide.description && (
-            <p className={`mt-1.5 text-sm md:text-base ${theme.mutedTextClass}`}>
-              {slide.description}
-            </p>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight">{slide.title}</h2>
+            {slide.description && (
+              <p className={`mt-1.5 text-sm md:text-base ${theme.mutedTextClass}`}>
+                {slide.description}
+              </p>
+            )}
+          </div>
+
+          {mode === 'present' && onFeedbackControl && (
+            <button
+              type="button"
+              onClick={() =>
+                onFeedbackControl({
+                  showResultsLive: !slide.showResultsLive,
+                  activeQuestionIndex: slide.showResultsLive ? slide.activeQuestionIndex : 0,
+                })
+              }
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-md transition cursor-pointer shrink-0 ${
+                slide.showResultsLive
+                  ? 'bg-slate-800 hover:bg-slate-700 text-white'
+                  : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+              }`}
+            >
+              {slide.showResultsLive ? (
+                <>
+                  <EyeOff className="w-4 h-4" />
+                  <span>Hide Feedback</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="w-4 h-4" />
+                  <span>Show Feedback on Screen</span>
+                </>
+              )}
+            </button>
           )}
         </div>
 
-        {!showResultsDashboard && mode === 'member' ? (
+        {/* Admin Collecting View (before clicking Show Feedback on Screen) */}
+        {mode === 'present' && !slide.showResultsLive ? (
+          <div className="space-y-5">
+            <div
+              className={`rounded-2xl border p-6 space-y-4 ${theme.surfaceClass} ${theme.borderClass}`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold">Collecting Member Answers</h3>
+                  <p className={`text-sm ${theme.mutedTextClass}`}>
+                    Members are typing their responses on their laptops. Click{' '}
+                    <strong>Show Feedback on Screen</strong> when everyone is ready.
+                  </p>
+                </div>
+                <div className="text-right">
+                  <span className="text-3xl font-extrabold text-indigo-500 tabular-nums">
+                    {submissions.length}
+                  </span>
+                  {onlineMembersCount > 0 && (
+                    <span className={`text-sm font-semibold ml-1 ${theme.mutedTextClass}`}>
+                      / {onlineMembersCount} online
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {submissions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/10">
+                  <span className={`text-xs font-semibold ${theme.mutedTextClass}`}>
+                    Submitted:
+                  </span>
+                  {submissions.map((sub) => (
+                    <div
+                      key={sub.memberId}
+                      className={`inline-flex items-center gap-1.5 rounded-full pl-1 pr-2.5 py-0.5 text-xs font-semibold border ${theme.borderClass} bg-black/5`}
+                    >
+                      <AvatarBadge avatarId={sub.avatarId} size="xs" />
+                      <span>{sub.memberName}</span>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <p className={`text-xs font-bold uppercase tracking-wider ${theme.mutedTextClass}`}>
+                Questions in this Set ({slide.questions.length})
+              </p>
+              {slide.questions.map((q, idx) => (
+                <div
+                  key={q.id}
+                  className={`rounded-2xl border px-5 py-3.5 flex items-center gap-3 ${theme.surfaceClass} ${theme.borderClass}`}
+                >
+                  <span className="w-7 h-7 rounded-lg bg-indigo-500/15 text-indigo-500 text-xs font-extrabold flex items-center justify-center shrink-0">
+                    Q{idx + 1}
+                  </span>
+                  <span className="font-semibold text-sm md:text-base">{q.prompt}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : !showResultsDashboard && mode === 'member' ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
               if (slide.isLocked || !onSubmitFeedback) return;
               onSubmitFeedback(draftAnswers);
               setJustSaved(true);
-              setTimeout(() => setJustSaved(false), 2500);
+              setTimeout(() => setJustSaved(false), 3000);
             }}
             className="space-y-4"
           >
@@ -435,6 +727,7 @@ export function FeedbackSlideView({
                           key={star}
                           type="button"
                           disabled={slide.isLocked}
+                          aria-label={`Rate ${star} out of 5 stars`}
                           onClick={() =>
                             setDraftAnswers((prev) => ({ ...prev, [q.id]: star }))
                           }
@@ -483,6 +776,9 @@ export function FeedbackSlideView({
 
                 {q.kind === 'text' && (
                   <textarea
+                    id={`feedback-text-${q.id}`}
+                    name={`feedback-${q.id}`}
+                    aria-label={q.prompt}
                     rows={3}
                     disabled={slide.isLocked}
                     value={String(draftAnswers[q.id] ?? '')}
@@ -496,14 +792,18 @@ export function FeedbackSlideView({
               </div>
             ))}
 
-            <div className="flex items-center justify-between gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               {existingSubmission || justSaved ? (
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-500">
                   <CheckCircle2 className="w-4 h-4" />
-                  {justSaved ? 'Feedback saved!' : 'Submitted (you can update anytime)'}
+                  {justSaved
+                    ? 'Feedback saved! Waiting for host to show responses.'
+                    : 'Submitted! Waiting for host to show responses (you can still update).'}
                 </span>
               ) : (
-                <span />
+                <span className={`text-xs font-medium ${theme.mutedTextClass}`}>
+                  Your answers stay private until the host shows them on screen.
+                </span>
               )}
 
               <button
@@ -516,139 +816,89 @@ export function FeedbackSlideView({
             </div>
           </form>
         ) : (
+          /* Revealed Feedbacks Screen (Admin & All Members Synced Per Question) */
           <div className="space-y-4">
-            {slide.questions.map((q, idx) => {
-              if (q.kind === 'rating') {
-                const values = submissions
-                  .map((s) => Number(s.answers[q.id]))
-                  .filter((n) => n >= 1 && n <= 5);
-                const avg =
-                  values.length > 0
-                    ? (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1)
-                    : '—';
-
-                return (
-                  <div
-                    key={q.id}
-                    className={`rounded-2xl border p-5 space-y-3 ${theme.surfaceClass} ${theme.borderClass}`}
-                  >
-                    <div className="flex items-center justify-between gap-4">
-                      <p className="font-bold text-base">
-                        <span className="opacity-50 mr-2">{idx + 1}.</span>
-                        {q.prompt}
-                      </p>
-                      <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 text-amber-500 font-extrabold text-sm shrink-0">
-                        <Star className="w-4 h-4 fill-amber-400" />
-                        <span>{avg}</span>
-                        <span className="text-xs font-medium opacity-75">({values.length})</span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-2">
-                      {[1, 2, 3, 4, 5].map((star) => {
-                        const count = values.filter((v) => v === star).length;
-                        const pct =
-                          values.length > 0 ? Math.round((count / values.length) * 100) : 0;
-                        return (
-                          <div key={star} className="space-y-1 text-center">
-                            <div className="h-16 rounded-lg bg-black/10 flex items-end overflow-hidden p-1">
-                              <div
-                                className="w-full rounded bg-amber-400 transition-all duration-500"
-                                style={{ height: `${Math.max(pct, count > 0 ? 12 : 0)}%` }}
-                              />
-                            </div>
-                            <p className="text-xs font-bold">
-                              {star}★ <span className="opacity-60">({count})</span>
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              }
-
-              if (q.kind === 'choice') {
-                const chosen = submissions
-                  .map((s) => s.answers[q.id])
-                  .filter((v): v is string => typeof v === 'string' && v.length > 0);
-
-                return (
-                  <div
-                    key={q.id}
-                    className={`rounded-2xl border p-5 space-y-3 ${theme.surfaceClass} ${theme.borderClass}`}
-                  >
-                    <p className="font-bold text-base">
-                      <span className="opacity-50 mr-2">{idx + 1}.</span>
-                      {q.prompt}
-                    </p>
-                    <div className="space-y-2">
-                      {(q.options ?? []).map((opt) => {
-                        const count = chosen.filter((c) => c === opt).length;
-                        const pct =
-                          chosen.length > 0 ? Math.round((count / chosen.length) * 100) : 0;
-                        return (
-                          <div key={opt} className="space-y-1">
-                            <div className="flex justify-between text-xs font-semibold">
-                              <span>{opt}</span>
-                              <span>
-                                {count} ({pct}%)
-                              </span>
-                            </div>
-                            <div className="h-2.5 rounded-full bg-black/10 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-indigo-500 transition-all duration-500"
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              }
-
-              // Open text wall
-              const textAnswers = submissions
-                .map((s) => ({
-                  memberId: s.memberId,
-                  memberName: s.memberName,
-                  avatarId: s.avatarId,
-                  text: String(s.answers[q.id] ?? '').trim(),
-                }))
-                .filter((item) => item.text.length > 0);
-
-              return (
+            {/* Per-Question Stepper Bar */}
+            {(mode === 'member' || presenterViewMode === 'per-question') &&
+              slide.questions.length > 0 && (
                 <div
-                  key={q.id}
-                  className={`rounded-2xl border p-5 space-y-3 ${theme.surfaceClass} ${theme.borderClass}`}
+                  className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-3 ${theme.surfaceClass} ${theme.borderClass}`}
                 >
-                  <p className="font-bold text-base">
-                    <span className="opacity-50 mr-2">{idx + 1}.</span>
-                    {q.prompt}
-                  </p>
-                  {textAnswers.length === 0 ? (
-                    <p className={`text-sm ${theme.mutedTextClass}`}>No written responses yet.</p>
-                  ) : (
-                    <div className="grid sm:grid-cols-2 gap-2.5">
-                      {textAnswers.map((ans) => (
-                        <div
-                          key={ans.memberId}
-                          className={`rounded-xl border p-3.5 ${theme.borderClass} bg-black/5`}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {slide.questions.map((q, idx) => {
+                      const active = idx === safeQuestionIdx;
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          disabled={mode !== 'present' || !onFeedbackControl}
+                          onClick={() =>
+                            onFeedbackControl?.({ activeQuestionIndex: idx })
+                          }
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                            active
+                              ? 'bg-indigo-600 text-white shadow-sm'
+                              : `${theme.borderClass} border opacity-70 ${
+                                  mode === 'present' ? 'hover:opacity-100 cursor-pointer' : ''
+                                }`
+                          }`}
                         >
-                          <div className="flex items-center gap-2 mb-1.5">
-                            <AvatarBadge avatarId={ans.avatarId} size="xs" />
-                            <span className="text-xs font-bold">{ans.memberName}</span>
-                          </div>
-                          <p className="text-sm leading-relaxed">{ans.text}</p>
-                        </div>
-                      ))}
+                          Q{idx + 1}
+                        </button>
+                      );
+                    })}
+                    <span className={`ml-2 text-xs font-medium ${theme.mutedTextClass}`}>
+                      Showing Question {safeQuestionIdx + 1} of {slide.questions.length}
+                    </span>
+                  </div>
+
+                  {mode === 'present' && onFeedbackControl && slide.questions.length > 1 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={safeQuestionIdx === 0}
+                        onClick={() =>
+                          onFeedbackControl({ activeQuestionIndex: safeQuestionIdx - 1 })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-black/10 hover:bg-black/20 disabled:opacity-30 text-xs font-bold cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        Prev Q
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safeQuestionIdx >= slide.questions.length - 1}
+                        onClick={() =>
+                          onFeedbackControl({ activeQuestionIndex: safeQuestionIdx + 1 })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-30 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Next Q
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   )}
                 </div>
-              );
-            })}
+              )}
+
+            {mode === 'present' && presenterViewMode === 'all' ? (
+              slide.questions.map((q, idx) => (
+                <QuestionResultsCard
+                  key={q.id}
+                  question={q}
+                  index={idx}
+                  submissions={submissions}
+                  theme={theme}
+                />
+              ))
+            ) : activeQuestion ? (
+              <QuestionResultsCard
+                question={activeQuestion}
+                index={safeQuestionIdx}
+                submissions={submissions}
+                theme={theme}
+              />
+            ) : null}
           </div>
         )}
       </div>

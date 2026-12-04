@@ -15,9 +15,19 @@ import {
   CANVAS_WIDTH,
   type CanvasElement,
   type ChartElement,
+  type TimelineGranularity,
   type TimelineStatus,
 } from '../../../shared/types';
 import { uploadImageFile } from '../../lib/api';
+import {
+  createDefaultPeriodForIndex,
+  formatTimelinePeriod,
+  getTimelineSortKey,
+  GRANULARITY_LABELS,
+  inferRawValue,
+  MONTHS,
+  QUARTERS,
+} from '../../lib/timeline';
 
 const COLOR_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#0ea5e9', '#8b5cf6'];
 
@@ -325,6 +335,8 @@ export function ElementInspector({
                 <button
                   key={hex}
                   type="button"
+                  title={`Header accent ${hex}`}
+                  aria-label={`Header accent ${hex}`}
                   onClick={() => onChangeElement({ ...element, accentColor: hex })}
                   className={`w-6 h-6 rounded-full cursor-pointer border-2 ${
                     element.accentColor === hex ? 'border-slate-900 scale-110' : 'border-white'
@@ -438,184 +450,330 @@ export function ElementInspector({
       )}
 
       {/* Timeline Element Inspector */}
-      {element.type === 'timeline' && (
-        <div className="space-y-3 border-t border-slate-100 pt-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Timeline Title</label>
-            <input
-              type="text"
-              value={element.title ?? ''}
-              onChange={(e) => onChangeElement({ ...element, title: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-            />
-          </div>
+      {element.type === 'timeline' && (() => {
+        const granularity: TimelineGranularity = element.granularity ?? 'quarter';
 
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-600">Layout</span>
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-              {(['horizontal', 'vertical'] as const).map((orient) => (
+        const changeGranularity = (nextGran: TimelineGranularity) => {
+          const events = element.events.map((ev) => {
+            const rawValue = inferRawValue(ev, nextGran);
+            return {
+              ...ev,
+              rawValue,
+              date: formatTimelinePeriod(rawValue, nextGran),
+            };
+          });
+          onChangeElement({ ...element, granularity: nextGran, events });
+        };
+
+        const sortChronologically = () => {
+          const events = [...element.events].sort(
+            (a, b) => getTimelineSortKey(a, granularity) - getTimelineSortKey(b, granularity)
+          );
+          onChangeElement({ ...element, events });
+        };
+
+        const updateEventPeriod = (eventId: string, rawValue: string) => {
+          const events = element.events.map((item) =>
+            item.id === eventId
+              ? {
+                  ...item,
+                  rawValue,
+                  date: formatTimelinePeriod(rawValue, granularity),
+                }
+              : item
+          );
+          onChangeElement({ ...element, events });
+        };
+
+        return (
+          <div className="space-y-3 border-t border-slate-100 pt-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Timeline Title</label>
+              <input
+                type="text"
+                value={element.title ?? ''}
+                onChange={(e) => onChangeElement({ ...element, title: e.target.value })}
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+              />
+            </div>
+
+            <div>
+              <span className="block text-xs font-medium text-slate-600 mb-1.5">
+                Time Scale Granularity
+              </span>
+              <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-0.5">
+                {(['date', 'month', 'quarter', 'year'] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => changeGranularity(g)}
+                    className={`px-1.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition ${
+                      granularity === g
+                        ? 'bg-white shadow-2xs text-indigo-700'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {g === 'date' ? 'Date' : GRANULARITY_LABELS[g]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-600">Layout</span>
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                {(['horizontal', 'vertical'] as const).map((orient) => (
+                  <button
+                    key={orient}
+                    type="button"
+                    onClick={() => onChangeElement({ ...element, orientation: orient })}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold capitalize cursor-pointer ${
+                      element.orientation === orient
+                        ? 'bg-white shadow-2xs text-slate-900'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {orient}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-xs font-semibold text-slate-600">
+                Milestones ({element.events.length})
+              </span>
+              <div className="flex items-center gap-1.5">
+                {element.events.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={sortChronologically}
+                    title="Sort events chronologically"
+                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Sort
+                  </button>
+                )}
                 <button
-                  key={orient}
                   type="button"
-                  onClick={() => onChangeElement({ ...element, orientation: orient })}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold capitalize cursor-pointer ${
-                    element.orientation === orient
-                      ? 'bg-white shadow-2xs text-slate-900'
-                      : 'text-slate-500'
-                  }`}
+                  onClick={() => {
+                    const period = createDefaultPeriodForIndex(element.events.length, granularity);
+                    onChangeElement({
+                      ...element,
+                      granularity,
+                      events: [
+                        ...element.events,
+                        {
+                          id: crypto.randomUUID(),
+                          date: period.date,
+                          rawValue: period.rawValue,
+                          title: 'New Milestone',
+                          description: 'Describe key deliverable',
+                          status: 'upcoming',
+                          color: COLOR_PALETTE[element.events.length % COLOR_PALETTE.length],
+                        },
+                      ],
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold cursor-pointer"
                 >
-                  {orient}
+                  <Plus className="w-3 h-3" />
+                  Add
                 </button>
-              ))}
+              </div>
+            </div>
+
+            <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+              {element.events.map((ev, idx) => {
+                const raw = inferRawValue(ev, granularity);
+                const [yearPart, secondPart] = raw.split('-');
+                return (
+                  <div
+                    key={ev.id}
+                    className="rounded-xl border border-slate-200 p-2.5 space-y-2 bg-slate-50/70"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1 min-w-0">
+                        {granularity === 'date' && (
+                          <input
+                            type="date"
+                            value={raw}
+                            onChange={(e) => updateEventPeriod(ev.id, e.target.value)}
+                            className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold"
+                          />
+                        )}
+                        {granularity === 'month' && (
+                          <div className="flex items-center gap-1">
+                            <select
+                              value={secondPart || '01'}
+                              onChange={(e) =>
+                                updateEventPeriod(ev.id, `${yearPart || '2026'}-${e.target.value}`)
+                              }
+                              className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold"
+                            >
+                              {MONTHS.map((m, mIdx) => (
+                                <option key={m} value={String(mIdx + 1).padStart(2, '0')}>
+                                  {m}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              min={1990}
+                              max={2100}
+                              value={Number(yearPart) || 2026}
+                              onChange={(e) =>
+                                updateEventPeriod(
+                                  ev.id,
+                                  `${e.target.value || '2026'}-${secondPart || '01'}`
+                                )
+                              }
+                              className="w-16 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold"
+                            />
+                          </div>
+                        )}
+                        {granularity === 'quarter' && (
+                          <div className="flex items-center gap-1">
+                            <select
+                              value={secondPart || 'Q1'}
+                              onChange={(e) =>
+                                updateEventPeriod(ev.id, `${yearPart || '2026'}-${e.target.value}`)
+                              }
+                              className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold"
+                            >
+                              {QUARTERS.map((q) => (
+                                <option key={q} value={q}>
+                                  {q}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              min={1990}
+                              max={2100}
+                              value={Number(yearPart) || 2026}
+                              onChange={(e) =>
+                                updateEventPeriod(
+                                  ev.id,
+                                  `${e.target.value || '2026'}-${secondPart || 'Q1'}`
+                                )
+                              }
+                              className="w-16 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold"
+                            />
+                          </div>
+                        )}
+                        {granularity === 'year' && (
+                          <input
+                            type="number"
+                            min={1990}
+                            max={2100}
+                            value={Number(raw) || 2026}
+                            onChange={(e) => updateEventPeriod(ev.id, e.target.value || '2026')}
+                            className="w-20 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold"
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            const events = [...element.events];
+                            [events[idx - 1], events[idx]] = [events[idx], events[idx - 1]];
+                            onChangeElement({ ...element, events });
+                          }}
+                          className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === element.events.length - 1}
+                          onClick={() => {
+                            const events = [...element.events];
+                            [events[idx + 1], events[idx]] = [events[idx], events[idx + 1]];
+                            onChangeElement({ ...element, events });
+                          }}
+                          className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChangeElement({
+                              ...element,
+                              events: element.events.filter((item) => item.id !== ev.id),
+                            })
+                          }
+                          className="p-1 rounded text-rose-500 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={ev.title}
+                      placeholder="Milestone title"
+                      onChange={(e) => {
+                        const events = element.events.map((item) =>
+                          item.id === ev.id ? { ...item, title: e.target.value } : item
+                        );
+                        onChangeElement({ ...element, events });
+                      }}
+                      className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium"
+                    />
+                    <input
+                      type="text"
+                      value={ev.description}
+                      placeholder="Short description"
+                      onChange={(e) => {
+                        const events = element.events.map((item) =>
+                          item.id === ev.id ? { ...item, description: e.target.value } : item
+                        );
+                        onChangeElement({ ...element, events });
+                      }}
+                      className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <select
+                        value={ev.status}
+                        onChange={(e) => {
+                          const events = element.events.map((item) =>
+                            item.id === ev.id
+                              ? { ...item, status: e.target.value as TimelineStatus }
+                              : item
+                          );
+                          onChangeElement({ ...element, events });
+                        }}
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
+                      >
+                        <option value="done">Done</option>
+                        <option value="current">In Progress</option>
+                        <option value="upcoming">Upcoming</option>
+                      </select>
+                      <input
+                        type="color"
+                        value={ev.color}
+                        onChange={(e) => {
+                          const events = element.events.map((item) =>
+                            item.id === ev.id ? { ...item, color: e.target.value } : item
+                          );
+                          onChangeElement({ ...element, events });
+                        }}
+                        className="w-6 h-6 rounded border border-slate-200 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-xs font-semibold text-slate-600">
-              Milestones ({element.events.length})
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                onChangeElement({
-                  ...element,
-                  events: [
-                    ...element.events,
-                    {
-                      id: crypto.randomUUID(),
-                      date: 'Q4 2026',
-                      title: 'New Milestone',
-                      description: 'Describe key deliverable',
-                      status: 'upcoming',
-                      color: COLOR_PALETTE[element.events.length % COLOR_PALETTE.length],
-                    },
-                  ],
-                })
-              }
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-              Add
-            </button>
-          </div>
-
-          <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-            {element.events.map((ev, idx) => (
-              <div
-                key={ev.id}
-                className="rounded-xl border border-slate-200 p-2.5 space-y-2 bg-slate-50/70"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <input
-                    type="text"
-                    value={ev.date}
-                    placeholder="Date / Quarter"
-                    onChange={(e) => {
-                      const events = element.events.map((item) =>
-                        item.id === ev.id ? { ...item, date: e.target.value } : item
-                      );
-                      onChangeElement({ ...element, events });
-                    }}
-                    className="w-24 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-semibold"
-                  />
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => {
-                        const events = [...element.events];
-                        [events[idx - 1], events[idx]] = [events[idx], events[idx - 1]];
-                        onChangeElement({ ...element, events });
-                      }}
-                      className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                    >
-                      <ArrowUp className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === element.events.length - 1}
-                      onClick={() => {
-                        const events = [...element.events];
-                        [events[idx + 1], events[idx]] = [events[idx], events[idx + 1]];
-                        onChangeElement({ ...element, events });
-                      }}
-                      className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                    >
-                      <ArrowDown className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangeElement({
-                          ...element,
-                          events: element.events.filter((item) => item.id !== ev.id),
-                        })
-                      }
-                      className="p-1 rounded text-rose-500 hover:bg-rose-50 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-
-                <input
-                  type="text"
-                  value={ev.title}
-                  placeholder="Milestone title"
-                  onChange={(e) => {
-                    const events = element.events.map((item) =>
-                      item.id === ev.id ? { ...item, title: e.target.value } : item
-                    );
-                    onChangeElement({ ...element, events });
-                  }}
-                  className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium"
-                />
-                <input
-                  type="text"
-                  value={ev.description}
-                  placeholder="Short description"
-                  onChange={(e) => {
-                    const events = element.events.map((item) =>
-                      item.id === ev.id ? { ...item, description: e.target.value } : item
-                    );
-                    onChangeElement({ ...element, events });
-                  }}
-                  className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <select
-                    value={ev.status}
-                    onChange={(e) => {
-                      const events = element.events.map((item) =>
-                        item.id === ev.id
-                          ? { ...item, status: e.target.value as TimelineStatus }
-                          : item
-                      );
-                      onChangeElement({ ...element, events });
-                    }}
-                    className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="done">Done</option>
-                    <option value="current">In Progress</option>
-                    <option value="upcoming">Upcoming</option>
-                  </select>
-                  <input
-                    type="color"
-                    value={ev.color}
-                    onChange={(e) => {
-                      const events = element.events.map((item) =>
-                        item.id === ev.id ? { ...item, color: e.target.value } : item
-                      );
-                      onChangeElement({ ...element, events });
-                    }}
-                    className="w-6 h-6 rounded border border-slate-200 cursor-pointer"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Chart Element Inspector */}
       {element.type === 'chart' && (

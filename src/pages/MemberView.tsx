@@ -210,10 +210,15 @@ export function MemberView({ code }: { code: string }) {
               <div className="flex flex-col sm:flex-row items-center gap-4">
                 <AvatarBadge avatarId={avatarInput} size="xl" online />
                 <div className="flex-1 w-full">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                  <label
+                    htmlFor="member-display-name"
+                    className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5"
+                  >
                     Your Display Name
                   </label>
                   <input
+                    id="member-display-name"
+                    name="displayName"
                     type="text"
                     required
                     maxLength={40}
@@ -240,6 +245,7 @@ export function MemberView({ code }: { code: string }) {
                         type="button"
                         onClick={() => setAvatarInput(av.id)}
                         title={av.label}
+                        aria-label={`Select ${av.label} avatar`}
                         className={`relative p-2 rounded-2xl border flex items-center justify-center transition cursor-pointer ${
                           selected
                             ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-500/30 scale-105'
@@ -279,26 +285,27 @@ export function MemberView({ code }: { code: string }) {
   return (
     <div className="h-screen flex flex-col bg-slate-100 overflow-hidden">
       {/* Top Bar with Joined Members on Top-Right Corner */}
-      <header className="h-14 px-4 sm:px-5 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 z-30">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 px-3 sm:px-5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0 z-30">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => navigate('/')}
             title="Leave session"
-            className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0"
+            aria-label="Leave session"
+            className="p-2 min-w-9 min-h-9 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0 inline-flex items-center justify-center"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-extrabold text-slate-900 truncate">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <h1 className="text-sm font-extrabold text-slate-900 truncate min-w-0">
                 {session.title}
               </h1>
               {session.isPresenting ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold shrink-0">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold shrink-0 whitespace-nowrap">
                   <Radio className="w-3 h-3 animate-pulse" />
-                  Live · Slide {session.currentSlideIndex + 1}/{session.slides.length}
+                  <span className="hidden sm:inline">Live · </span>Slide {session.currentSlideIndex + 1}/{session.slides.length}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px] font-bold shrink-0">
@@ -310,7 +317,7 @@ export function MemberView({ code }: { code: string }) {
         </div>
 
         {/* Top-Right Hand Corner: Joined Members + Profile + Q&A Toggle */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <MembersStrip members={session.members} currentMemberId={savedProfile.id} />
 
           <button
@@ -321,7 +328,8 @@ export function MemberView({ code }: { code: string }) {
               setIsEditingProfile(true);
             }}
             title="Switch Name or Avatar"
-            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
+            aria-label="Switch Name or Avatar"
+            className="inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 min-h-9 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
           >
             <AvatarBadge avatarId={savedProfile.avatarId} size="xs" />
             <UserCog className="w-3.5 h-3.5 text-slate-500" />
@@ -381,6 +389,7 @@ export function MemberView({ code }: { code: string }) {
                     slide={currentSlide}
                     mode="member"
                     questions={session.questions}
+                    members={session.members}
                     currentMemberId={savedProfile.id}
                     onVotePoll={(slideId, optionIds) =>
                       socket.emit('member:votePoll', {

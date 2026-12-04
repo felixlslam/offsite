@@ -58,6 +58,7 @@ export function FreeformCanvas({
   onSelectElement,
   onChangeEditingTextId,
   onChangeElements,
+  onInsertCanvasElement,
 }: {
   slide: ContentSlide;
   editable?: boolean;
@@ -68,6 +69,7 @@ export function FreeformCanvas({
   onSelectElement?: (id: string | null) => void;
   onChangeEditingTextId?: (id: string | null) => void;
   onChangeElements?: (elements: CanvasElement[]) => void;
+  onInsertCanvasElement?: (kind: CanvasElement['type']) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.75);
@@ -299,6 +301,7 @@ export function FreeformCanvas({
                     editorRef={isEditingText ? activeEditorRef : undefined}
                     onChangeHtml={(html) => updateElement({ ...el, html })}
                     onStopEdit={() => onChangeEditingTextId?.(null)}
+                    onInsertCanvasElement={onInsertCanvasElement}
                   />
                 )}
 

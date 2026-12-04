@@ -16,6 +16,7 @@ import {
   ImagePlus,
   KeyRound,
   Layout,
+  LayoutGrid,
   Lock,
   MessageSquare,
   Play,
@@ -44,6 +45,7 @@ import { QAPanel } from '../components/QAPanel';
 import { SlideRenderer } from '../components/slides/SlideRenderer';
 import { fetchSession, getAdminKey, saveAdminKey, verifyAdminKey } from '../lib/api';
 import { navigate } from '../lib/router';
+import { buildLayoutElements, SLIDE_LAYOUT_PRESETS, type SlideLayoutPresetId } from '../lib/slideLayouts';
 import { getSocket } from '../lib/socket';
 
 function createDefaultSlide(type: Slide['type'], index: number): Slide {
@@ -63,7 +65,7 @@ function createDefaultSlide(type: Slide['type'], index: number): Slide {
           width: 720,
           height: 150,
           zIndex: 1,
-          html: '<h1>New Content Slide</h1><p>Double-click to edit rich text, or add tables, images, timelines, and charts from the toolbar above.</p>',
+          html: '<h1>New Content Slide</h1><p>Double-click to edit rich text, or type <strong>/</strong> for macros like Timeline, Chart, Table, and Image.</p>',
           backgroundColor: 'transparent',
           textColor: '#0f172a',
           borderRadius: 12,
@@ -95,24 +97,29 @@ function createDefaultSlide(type: Slide['type'], index: number): Slide {
     return {
       id,
       type: 'feedback',
-      title: 'Team Feedback Check-In',
+      title: 'Team Feedback Questions',
       theme: 'warm',
-      description: 'Answer the quick prompts below.',
+      description: 'Answer each prompt below — the host will reveal responses on screen.',
       questions: [
         {
           id: crypto.randomUUID(),
-          prompt: 'How useful was this session so far?',
-          kind: 'rating',
-          maxRating: 5,
+          prompt: 'What went really well this quarter?',
+          kind: 'text',
         },
         {
           id: crypto.randomUUID(),
-          prompt: 'What is one takeaway or improvement idea?',
+          prompt: 'What slowed us down or needs clearer ownership?',
+          kind: 'text',
+        },
+        {
+          id: crypto.randomUUID(),
+          prompt: 'One bold idea or takeaway for next quarter:',
           kind: 'text',
         },
       ],
-      showResultsLive: true,
+      showResultsLive: false,
       isLocked: false,
+      activeQuestionIndex: 0,
       responses: {},
     };
   }
@@ -198,11 +205,13 @@ function createCanvasElement(
       height: 220,
       zIndex: maxZ,
       orientation: 'horizontal',
+      granularity: 'quarter',
       title: 'Offsite Milestones',
       events: [
         {
           id: crypto.randomUUID(),
-          date: 'Q1',
+          date: 'Q1 2026',
+          rawValue: '2026-Q1',
           title: 'Discovery',
           description: 'User interviews & goals',
           status: 'done',
@@ -210,7 +219,8 @@ function createCanvasElement(
         },
         {
           id: crypto.randomUUID(),
-          date: 'Q2',
+          date: 'Q2 2026',
+          rawValue: '2026-Q2',
           title: 'Build Beta',
           description: 'Core feature launch',
           status: 'current',
@@ -218,7 +228,8 @@ function createCanvasElement(
         },
         {
           id: crypto.randomUUID(),
-          date: 'Q3',
+          date: 'Q3 2026',
+          rawValue: '2026-Q3',
           title: 'General Availability',
           description: 'Scale to all teams',
           status: 'upcoming',
@@ -282,7 +293,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
   const activeEditorRef = useRef<HTMLDivElement | null>(null);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [rightTab, setRightTab] = useState<'inspector' | 'qa'>('inspector');
+  const [mobilePane, setMobilePane] = useState<'slides' | 'canvas' | 'inspector'>('canvas');
   const [addSlideOpen, setAddSlideOpen] = useState(false);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [copiedType, setCopiedType] = useState<'join' | 'admin' | null>(null);
   const [presentStageMode, setPresentStageMode] = useState(false);
   const [presentQaOpen, setPresentQaOpen] = useState(false);
@@ -486,6 +499,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
 
           <form onSubmit={handleUnlock} className="space-y-3">
             <input
+              id="host-admin-key"
+              name="adminKey"
+              aria-label="Admin host key"
               type="password"
               value={keyInput}
               onChange={(e) => {
@@ -618,6 +634,13 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                       slide={liveSlide}
                       mode="present"
                       questions={session.questions}
+                      members={session.members}
+                      onPollControl={(slideId, opts) =>
+                        socket.emit('admin:pollControl', { code, adminKey, slideId, ...opts })
+                      }
+                      onFeedbackControl={(slideId, opts) =>
+                        socket.emit('admin:feedbackControl', { code, adminKey, slideId, ...opts })
+                      }
                       onAdminQAAction={(questionId, action) =>
                         socket.emit('admin:qaAction', {
                           code,
@@ -812,6 +835,18 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
     setRightTab('inspector');
   };
 
+  const applyLayoutPreset = (presetId: SlideLayoutPresetId) => {
+    if (!activeSlide || activeSlide.type !== 'content') return;
+    const isDarkTheme = SLIDE_THEMES[activeSlide.theme]?.isDark ?? false;
+    replaceActiveSlide({
+      ...activeSlide,
+      elements: buildLayoutElements(presetId, isDarkTheme),
+    });
+    setSelectedElementId(null);
+    setEditingTextId(null);
+    setLayoutMenuOpen(false);
+  };
+
   const addNewSlide = (type: Slide['type']) => {
     const created = createDefaultSlide(type, session.slides.length);
     const nextSlides = [...session.slides, created];
@@ -834,18 +869,22 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
   return (
     <div className="h-screen flex flex-col bg-slate-100 text-slate-900 overflow-hidden">
       {/* Studio Top Bar */}
-      <header className="h-14 px-4 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0 z-30">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="h-14 px-2.5 sm:px-4 bg-white border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 shrink-0 z-30">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => navigate('/')}
             title="Back to Frontpage"
-            className="p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0"
+            aria-label="Back to Frontpage"
+            className="p-2 min-w-9 min-h-9 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0 inline-flex items-center justify-center"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <input
+            id="admin-session-title"
+            name="sessionTitle"
+            aria-label="Session title"
             type="text"
             value={session.title}
             onChange={(e) => {
@@ -859,7 +898,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                 title: e.target.value,
               });
             }}
-            className="font-extrabold text-sm sm:text-base text-slate-900 bg-transparent hover:bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 rounded-lg px-2 py-1 min-w-0 max-w-[220px] sm:max-w-xs truncate"
+            className="font-extrabold text-sm sm:text-base text-slate-900 bg-transparent hover:bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 rounded-lg px-2 py-1 min-w-[110px] w-full max-w-[220px] sm:max-w-xs truncate"
           />
 
           {/* Join Code & Share Links */}
@@ -907,24 +946,68 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
         </div>
 
         {/* Right Side: Joined Members + Present CTA */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <MembersStrip members={session.members} />
 
           <button
             type="button"
             onClick={startPresenting}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm shadow-indigo-500/20 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm shadow-indigo-500/20 transition cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-white" />
-            <span>{session.isPresenting ? 'Resume Present' : 'Present'}</span>
+            <span>{session.isPresenting ? 'Resume' : 'Present'}</span>
           </button>
         </div>
       </header>
 
+      {/* Mobile Pane Switcher */}
+      <nav
+        aria-label="Studio workspace panes"
+        className="md:hidden grid grid-cols-3 gap-1 p-1.5 bg-slate-100 border-b border-slate-200 shrink-0"
+      >
+        <button
+          type="button"
+          onClick={() => setMobilePane('slides')}
+          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${
+            mobilePane === 'slides'
+              ? 'bg-white text-indigo-700 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Slides ({session.slides.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('canvas')}
+          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${
+            mobilePane === 'canvas'
+              ? 'bg-white text-indigo-700 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Canvas
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane('inspector')}
+          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${
+            mobilePane === 'inspector'
+              ? 'bg-white text-indigo-700 shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Inspector
+        </button>
+      </nav>
+
       {/* Main 3-Pane Studio Workspace */}
       <div className="flex-1 flex min-h-0">
         {/* Left Slide Deck Rail */}
-        <aside className="w-60 bg-white border-r border-slate-200 flex flex-col shrink-0">
+        <aside
+          className={`${
+            mobilePane === 'slides' ? 'flex w-full' : 'hidden'
+          } md:flex md:w-60 bg-white border-r border-slate-200 flex-col shrink-0`}
+        >
           <div className="p-3 border-b border-slate-100 flex items-center justify-between relative">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
               Slides ({session.slides.length})
@@ -932,7 +1015,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
             <button
               type="button"
               onClick={() => setAddSlideOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-9 md:min-h-0 md:py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Slide</span>
@@ -1041,7 +1124,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                     {s.type === 'qa' && <span>{session.questions.length} Qs</span>}
                   </div>
 
-                  <div className="mt-1.5 flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 transition">
+                  <div className="mt-1.5 flex items-center justify-end gap-0.5 md:opacity-0 md:group-hover:opacity-100 transition">
                     <button
                       type="button"
                       disabled={idx === 0}
@@ -1051,8 +1134,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                         [slides[idx - 1], slides[idx]] = [slides[idx], slides[idx - 1]];
                         updateSlides(slides, idx - 1);
                       }}
-                      className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
+                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded hover:bg-white disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
                       title="Move up"
+                      aria-label="Move slide up"
                     >
                       <ArrowUp className="w-3 h-3" />
                     </button>
@@ -1065,8 +1149,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                         [slides[idx + 1], slides[idx]] = [slides[idx], slides[idx + 1]];
                         updateSlides(slides, idx + 1);
                       }}
-                      className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
+                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded hover:bg-white disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
                       title="Move down"
+                      aria-label="Move slide down"
                     >
                       <ArrowDown className="w-3 h-3" />
                     </button>
@@ -1086,8 +1171,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                         ];
                         updateSlides(slides, idx + 1);
                       }}
-                      className="p-1 rounded hover:bg-white cursor-pointer"
+                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded hover:bg-white cursor-pointer inline-flex items-center justify-center"
                       title="Duplicate slide"
+                      aria-label="Duplicate slide"
                     >
                       <Copy className="w-3 h-3" />
                     </button>
@@ -1101,8 +1187,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                         updateSlides(slides, nextIdx);
                         setSelectedElementId(null);
                       }}
-                      className="p-1 rounded text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
+                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
                       title="Delete slide"
+                      aria-label="Delete slide"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -1114,7 +1201,11 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
         </aside>
 
         {/* Center Canvas / Slide Editor */}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div
+          className={`${
+            mobilePane === 'canvas' ? 'flex' : 'hidden'
+          } md:flex flex-1 min-w-0 flex-col overflow-hidden`}
+        >
           {/* Contextual Slide Toolbar */}
           {activeSlide && (
             <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -1141,6 +1232,36 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                     <Grid className="w-3.5 h-3.5" />
                     <span>Snap</span>
                   </button>
+
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setLayoutMenuOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                      title="Apply a slide layout preset"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Layout</span>
+                    </button>
+                    {layoutMenuOpen && (
+                      <div className="absolute left-0 top-full mt-1.5 w-64 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5 animate-slide-in">
+                        <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Apply Slide Layout
+                        </p>
+                        {SLIDE_LAYOUT_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => applyLayoutPreset(preset.id)}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-indigo-50 text-left transition cursor-pointer"
+                          >
+                            <p className="text-xs font-bold text-slate-800">{preset.label}</p>
+                            <p className="text-[11px] text-slate-500">{preset.description}</p>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -1148,6 +1269,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                     Slide Title
                   </span>
                   <input
+                    id="slide-title-toolbar"
+                    name="slideTitle"
+                    aria-label="Slide title"
                     type="text"
                     value={activeSlide.title}
                     onChange={(e) => replaceActiveSlide({ ...activeSlide, title: e.target.value })}
@@ -1167,6 +1291,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                       key={tId}
                       type="button"
                       title={t.label}
+                      aria-label={`Theme: ${t.label}`}
                       onClick={() => replaceActiveSlide({ ...activeSlide, theme: tId })}
                       className={`w-6 h-6 rounded-full border-2 cursor-pointer transition ${
                         active ? 'border-indigo-600 scale-110' : 'border-slate-300'
@@ -1208,6 +1333,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                 slide={activeSlide}
                 mode="edit"
                 questions={session.questions}
+                members={session.members}
                 snapToGrid={snapToGrid}
                 selectedElementId={selectedElementId}
                 editingTextId={editingTextId}
@@ -1218,6 +1344,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                 }}
                 onChangeEditingTextId={setEditingTextId}
                 onChangeSlide={replaceActiveSlide}
+                onInsertCanvasElement={addCanvasElement}
                 onPollControl={(slideId, opts) =>
                   socket.emit('admin:pollControl', { code, adminKey, slideId, ...opts })
                 }
@@ -1230,7 +1357,11 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
         </div>
 
         {/* Right Sidebar: Inspector + Q&A Moderation */}
-        <aside className="w-80 bg-white border-l border-slate-200 flex flex-col shrink-0">
+        <aside
+          className={`${
+            mobilePane === 'inspector' ? 'flex w-full' : 'hidden'
+          } md:flex md:w-80 bg-white border-l border-slate-200 flex-col shrink-0`}
+        >
           <div className="p-2 border-b border-slate-200 grid grid-cols-2 gap-1 bg-slate-50/70">
             <button
               type="button"
@@ -1284,10 +1415,15 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                 ) : (
                   <div className="p-5 space-y-5">
                     <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                      <label
+                        htmlFor="slide-title-inspector"
+                        className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5"
+                      >
                         Slide Title
                       </label>
                       <input
+                        id="slide-title-inspector"
+                        name="slideTitle"
                         type="text"
                         value={activeSlide.title}
                         onChange={(e) =>
@@ -1301,7 +1437,8 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                       <p className="font-bold text-slate-800">Canvas Tips</p>
                       <ul className="list-disc pl-4 space-y-1">
                         <li>Click any widget to drag or resize it with the 8 handles.</li>
-                        <li>Double-click a text box for rich formatting and inline tables.</li>
+                        <li>Double-click a text box for rich formatting, or type <strong>/</strong> for Timeline, Chart, Table &amp; Image macros.</li>
+                        <li>Use <strong>Layout</strong> in the toolbar to apply multi-column or grid templates.</li>
                         <li>Press Delete/Backspace to remove a selected widget.</li>
                       </ul>
                     </div>

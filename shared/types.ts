@@ -146,10 +146,12 @@ export interface ImageElement extends BaseCanvasElement {
 }
 
 export type TimelineStatus = 'done' | 'current' | 'upcoming';
+export type TimelineGranularity = 'date' | 'month' | 'quarter' | 'year';
 
 export interface TimelineEvent {
   id: string;
   date: string;
+  rawValue?: string;
   title: string;
   description: string;
   status: TimelineStatus;
@@ -159,6 +161,7 @@ export interface TimelineEvent {
 export interface TimelineElement extends BaseCanvasElement {
   type: 'timeline';
   orientation: 'horizontal' | 'vertical';
+  granularity?: TimelineGranularity;
   title?: string;
   events: TimelineEvent[];
 }
@@ -241,6 +244,7 @@ export interface FeedbackSlide {
   questions: FeedbackQuestion[];
   showResultsLive: boolean;
   isLocked: boolean;
+  activeQuestionIndex?: number;
   responses: Record<string, FeedbackSubmission>;
 }
 

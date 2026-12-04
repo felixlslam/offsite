@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
@@ -74,7 +75,10 @@ app.get('/api/sessions/:code', (req, res) => {
   const providedKey = req.header('x-admin-key') ?? '';
   const isAdminValid = Boolean(providedKey && providedKey === session.adminKey);
   res.json({
-    session: store.toPublicSession(session),
+    session: store.toPublicSessionForViewer(
+      session,
+      isAdminValid ? { role: 'admin' } : { role: 'member' }
+    ),
     isAdminValid,
   });
 });
@@ -164,7 +168,27 @@ function roomName(code: string): string {
 
 function broadcastSession(session: Session): void {
   store.schedulePersist();
-  io.to(roomName(session.id)).emit('session:state', store.toPublicSession(session));
+  const room = roomName(session.id);
+  const adminView = store.toPublicSessionForViewer(session, { role: 'admin' });
+  const socketsInRoom = io.sockets.adapter.rooms.get(room);
+  if (!socketsInRoom) return;
+
+  for (const socketId of socketsInRoom) {
+    const targetSocket = io.sockets.sockets.get(socketId);
+    if (!targetSocket) continue;
+    const ctx = socketContexts.get(socketId);
+    if (ctx?.role === 'admin') {
+      targetSocket.emit('session:state', adminView);
+    } else {
+      targetSocket.emit(
+        'session:state',
+        store.toPublicSessionForViewer(session, {
+          role: 'member',
+          memberId: ctx?.memberId,
+        })
+      );
+    }
+  }
 }
 
 function validateAdmin(session: Session, adminKey?: string): boolean {
@@ -237,7 +261,10 @@ io.on('connection', (socket) => {
       socket.join(roomName(code));
       socketContexts.set(socket.id, { code, role: 'member', memberId: updatedMember.id });
 
-      const pub = store.toPublicSession(session);
+      const pub = store.toPublicSessionForViewer(session, {
+        role: 'member',
+        memberId: updatedMember.id,
+      });
       ack?.({ ok: true, session: pub });
       broadcastSession(session);
     }
@@ -409,6 +436,7 @@ io.on('connection', (socket) => {
       showResultsLive?: boolean;
       isLocked?: boolean;
       resetResponses?: boolean;
+      activeQuestionIndex?: number;
     }) => {
       const session = store.get(payload?.code ?? '');
       if (!session || !validateAdmin(session, payload?.adminKey)) return;
@@ -422,6 +450,13 @@ io.on('connection', (socket) => {
       }
       if (typeof payload.isLocked === 'boolean') {
         slide.isLocked = payload.isLocked;
+      }
+      if (typeof payload.activeQuestionIndex === 'number') {
+        const maxIdx = Math.max(0, slide.questions.length - 1);
+        slide.activeQuestionIndex = Math.max(
+          0,
+          Math.min(maxIdx, Math.floor(payload.activeQuestionIndex))
+        );
       }
       if (payload.resetResponses) {
         slide.responses = {};
@@ -584,6 +619,14 @@ io.on('connection', (socket) => {
   });
 });
 
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`Offsite server listening on http://localhost:${PORT}`);
+  const nets = os.networkInterfaces();
+  for (const entries of Object.values(nets)) {
+    for (const net of entries ?? []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        console.log(`  LAN: http://${net.address}:${PORT}`);
+      }
+    }
+  }
 });

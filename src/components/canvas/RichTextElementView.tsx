@@ -15,9 +15,10 @@ import {
   Table2,
   Underline,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
-import type { TextElement } from '../../../shared/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CanvasElement, TextElement } from '../../../shared/types';
 import { sanitizeHtml } from '../../lib/sanitize';
+import { filterSlashCommands, SlashMenu, type SlashCommandItem } from './SlashMenu';
 
 const TEXT_COLOR_SWATCHES = ['#0f172a', '#ffffff', '#4f46e5', '#059669', '#d97706', '#e11d48'];
 
@@ -212,15 +213,28 @@ export function RichTextElementView({
   editorRef,
   onChangeHtml,
   onStopEdit,
+  onInsertCanvasElement,
 }: {
   element: TextElement;
   isEditing: boolean;
   editorRef?: React.RefObject<HTMLDivElement | null>;
   onChangeHtml?: (html: string) => void;
   onStopEdit?: () => void;
+  onInsertCanvasElement?: (kind: CanvasElement['type']) => void;
 }) {
   const localRef = useRef<HTMLDivElement | null>(null);
   const activeRef = editorRef ?? localRef;
+
+  const [slashState, setSlashState] = useState<{
+    query: string;
+    position: { top: number; left: number };
+    selectedIndex: number;
+  } | null>(null);
+
+  const slashItems = useMemo(
+    () => (slashState ? filterSlashCommands(slashState.query) : []),
+    [slashState]
+  );
 
   const cleanHtml = useMemo(() => sanitizeHtml(element.html), [element.html]);
 
@@ -229,9 +243,87 @@ export function RichTextElementView({
     if (isEditing && activeRef.current) {
       activeRef.current.innerHTML = sanitizeHtml(element.html);
       activeRef.current.focus();
+    } else {
+      setSlashState(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, element.id]);
+
+  const detectSlashTrigger = () => {
+    const editor = activeRef.current;
+    const sel = window.getSelection();
+    if (!editor || !sel || sel.rangeCount === 0 || !sel.isCollapsed) {
+      setSlashState(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!editor.contains(range.startContainer) || range.startContainer.nodeType !== Node.TEXT_NODE) {
+      setSlashState(null);
+      return;
+    }
+
+    const textNode = range.startContainer as Text;
+    const beforeCaret = textNode.data.slice(0, range.startOffset);
+    const match = beforeCaret.match(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
+    if (!match) {
+      setSlashState(null);
+      return;
+    }
+
+    const query = match[1] ?? '';
+    const rect = range.getBoundingClientRect();
+    const fallbackRect = editor.getBoundingClientRect();
+    const top = (rect.height > 0 ? rect.bottom : fallbackRect.top + 36) + 6;
+    const left = rect.width > 0 || rect.left > 0 ? rect.left : fallbackRect.left + 12;
+
+    setSlashState((prev) => ({
+      query,
+      position: { top, left },
+      selectedIndex: prev && prev.query === query ? prev.selectedIndex : 0,
+    }));
+  };
+
+  const executeSlashCommand = (item: SlashCommandItem) => {
+    const editor = activeRef.current;
+    const sel = window.getSelection();
+    if (editor && sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (range.startContainer.nodeType === Node.TEXT_NODE) {
+        const textNode = range.startContainer as Text;
+        const beforeCaret = textNode.data.slice(0, range.startOffset);
+        const match = beforeCaret.match(/(\/[a-zA-Z0-9_-]*)$/);
+        if (match) {
+          const slashStart = range.startOffset - match[1].length;
+          const delRange = document.createRange();
+          delRange.setStart(textNode, slashStart);
+          delRange.setEnd(textNode, range.startOffset);
+          delRange.deleteContents();
+          sel.removeAllRanges();
+          sel.addRange(delRange);
+        }
+      }
+      onChangeHtml?.(editor.innerHTML);
+    }
+
+    setSlashState(null);
+
+    if (item.action.kind === 'canvas') {
+      onInsertCanvasElement?.(item.action.elementType);
+      return;
+    }
+
+    if (editor) {
+      editor.focus();
+      if (item.action.kind === 'format') {
+        document.execCommand(item.action.command, false, item.action.value);
+      } else if (item.action.kind === 'inline-table') {
+        const html =
+          '<table><thead><tr><th>Column 1</th><th>Column 2</th><th>Column 3</th></tr></thead><tbody><tr><td>Item A</td><td>Detail</td><td>Status</td></tr><tr><td>Item B</td><td>Detail</td><td>Status</td></tr></tbody></table><p><br/></p>';
+        document.execCommand('insertHTML', false, html);
+      }
+      onChangeHtml?.(editor.innerHTML);
+    }
+  };
 
   return (
     <div
@@ -244,21 +336,63 @@ export function RichTextElementView({
       }}
     >
       {isEditing ? (
-        <div
-          ref={activeRef}
-          contentEditable
-          suppressContentEditableWarning
-          data-placeholder="Type your text here..."
-          className="rich-editor w-full h-full min-h-[40px] cursor-text"
-          onMouseDown={(e) => e.stopPropagation()}
-          onInput={(e) => {
-            onChangeHtml?.(e.currentTarget.innerHTML);
-          }}
-          onBlur={(e) => {
-            onChangeHtml?.(sanitizeHtml(e.currentTarget.innerHTML));
-            onStopEdit?.();
-          }}
-        />
+        <>
+          <div
+            ref={activeRef}
+            contentEditable
+            suppressContentEditableWarning
+            data-placeholder="Type your text here... (type / for macros)"
+            className="rich-editor w-full h-full min-h-[40px] cursor-text"
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (!slashState || slashItems.length === 0) return;
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSlashState((prev) =>
+                  prev
+                    ? { ...prev, selectedIndex: (prev.selectedIndex + 1) % slashItems.length }
+                    : prev
+                );
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSlashState((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        selectedIndex:
+                          (prev.selectedIndex - 1 + slashItems.length) % slashItems.length,
+                      }
+                    : prev
+                );
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const chosen = slashItems[slashState.selectedIndex] ?? slashItems[0];
+                if (chosen) executeSlashCommand(chosen);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setSlashState(null);
+              }
+            }}
+            onInput={(e) => {
+              onChangeHtml?.(e.currentTarget.innerHTML);
+              detectSlashTrigger();
+            }}
+            onClick={() => detectSlashTrigger()}
+            onBlur={(e) => {
+              setSlashState(null);
+              onChangeHtml?.(sanitizeHtml(e.currentTarget.innerHTML));
+              onStopEdit?.();
+            }}
+          />
+          {slashState && slashItems.length > 0 && (
+            <SlashMenu
+              items={slashItems}
+              selectedIndex={slashState.selectedIndex}
+              position={slashState.position}
+              onSelect={executeSlashCommand}
+            />
+          )}
+        </>
       ) : (
         <div
           className="rich-editor w-full h-full"

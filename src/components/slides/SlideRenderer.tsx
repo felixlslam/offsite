@@ -1,4 +1,4 @@
-import type { CanvasElement, QAQuestion, Slide } from '../../../shared/types';
+import type { CanvasElement, Member, QAQuestion, Slide } from '../../../shared/types';
 import { FreeformCanvas } from '../canvas/FreeformCanvas';
 import { FeedbackSlideView } from './FeedbackSlideView';
 import { PollSlideView } from './PollSlideView';
@@ -8,6 +8,7 @@ export function SlideRenderer({
   slide,
   mode,
   questions = [],
+  members = [],
   currentMemberId,
   snapToGrid = true,
   selectedElementId = null,
@@ -16,6 +17,7 @@ export function SlideRenderer({
   onSelectElement,
   onChangeEditingTextId,
   onChangeSlide,
+  onInsertCanvasElement,
   onVotePoll,
   onPollControl,
   onSubmitFeedback,
@@ -26,6 +28,7 @@ export function SlideRenderer({
   slide: Slide;
   mode: 'edit' | 'present' | 'member';
   questions?: QAQuestion[];
+  members?: Member[];
   currentMemberId?: string;
   snapToGrid?: boolean;
   selectedElementId?: string | null;
@@ -34,6 +37,7 @@ export function SlideRenderer({
   onSelectElement?: (id: string | null) => void;
   onChangeEditingTextId?: (id: string | null) => void;
   onChangeSlide?: (nextSlide: Slide) => void;
+  onInsertCanvasElement?: (kind: CanvasElement['type']) => void;
   onVotePoll?: (slideId: string, optionIds: string[]) => void;
   onPollControl?: (
     slideId: string,
@@ -42,7 +46,12 @@ export function SlideRenderer({
   onSubmitFeedback?: (slideId: string, answers: Record<string, string | number>) => void;
   onFeedbackControl?: (
     slideId: string,
-    opts: { showResultsLive?: boolean; isLocked?: boolean; resetResponses?: boolean }
+    opts: {
+      showResultsLive?: boolean;
+      isLocked?: boolean;
+      resetResponses?: boolean;
+      activeQuestionIndex?: number;
+    }
   ) => void;
   onToggleQAVote?: (questionId: string) => void;
   onAdminQAAction?: (
@@ -64,6 +73,7 @@ export function SlideRenderer({
         onChangeElements={(elements: CanvasElement[]) =>
           onChangeSlide?.({ ...slide, elements })
         }
+        onInsertCanvasElement={onInsertCanvasElement}
       />
     );
   }
@@ -86,6 +96,7 @@ export function SlideRenderer({
       <FeedbackSlideView
         slide={slide}
         mode={mode}
+        members={members}
         currentMemberId={currentMemberId}
         onChangeSlide={(next) => onChangeSlide?.(next)}
         onSubmitFeedback={(answers) => onSubmitFeedback?.(slide.id, answers)}
