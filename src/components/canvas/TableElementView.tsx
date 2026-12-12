@@ -46,6 +46,7 @@ export function TableElementView({
                   {editable ? (
                     <input
                       type="text"
+                      aria-label={`Column ${colIdx + 1} header`}
                       value={header}
                       onMouseDown={(e) => e.stopPropagation()}
                       onChange={(e) => handleHeaderChange(colIdx, e.target.value)}
@@ -78,6 +79,7 @@ export function TableElementView({
                   {editable ? (
                     <input
                       type="text"
+                      aria-label={`Row ${rowIdx + 1}, Column ${colIdx + 1}`}
                       value={cell}
                       onMouseDown={(e) => e.stopPropagation()}
                       onChange={(e) => handleCellChange(rowIdx, colIdx, e.target.value)}

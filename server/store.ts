@@ -2,11 +2,46 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type {
+  AnnotationItem,
+  AnnotationSettings,
   PublicSession,
   Session,
   SessionSummary,
   Slide,
 } from '../shared/types.js';
+
+export const DEFAULT_ANNOTATION_SETTINGS: AnnotationSettings = {
+  allowMemberAnnotations: true,
+  showAnnotatorNames: true,
+};
+
+export function pruneExpiredAnnotations(
+  annotations: Record<string, AnnotationItem[]>,
+  now = Date.now()
+): Record<string, AnnotationItem[]> {
+  const result: Record<string, AnnotationItem[]> = {};
+  for (const [slideId, list] of Object.entries(annotations ?? {})) {
+    if (!Array.isArray(list)) continue;
+    const active = list.filter(
+      (item) => !(item.kind === 'vanishing' && item.expiresAt && item.expiresAt <= now)
+    );
+    if (active.length > 0) {
+      result[slideId] = active;
+    }
+  }
+  return result;
+}
+
+function normalizeAnnotationSettings(
+  settings?: Partial<AnnotationSettings>
+): AnnotationSettings {
+  return {
+    allowMemberAnnotations:
+      settings?.allowMemberAnnotations ?? DEFAULT_ANNOTATION_SETTINGS.allowMemberAnnotations,
+    showAnnotatorNames:
+      settings?.showAnnotatorNames ?? DEFAULT_ANNOTATION_SETTINGS.showAnnotatorNames,
+  };
+}
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
@@ -61,6 +96,8 @@ export class SessionStore {
               ...m,
               online: false,
             }));
+            session.annotations = pruneExpiredAnnotations(session.annotations ?? {});
+            session.annotationSettings = normalizeAnnotationSettings(session.annotationSettings);
             this.sessions.set(session.id.toUpperCase(), session);
           }
         }
@@ -132,7 +169,11 @@ export class SessionStore {
 
   public toPublicSession(session: Session): PublicSession {
     const { adminKey: _adminKey, ...pub } = session;
-    return pub;
+    return {
+      ...pub,
+      annotations: pruneExpiredAnnotations(pub.annotations ?? {}),
+      annotationSettings: normalizeAnnotationSettings(pub.annotationSettings),
+    };
   }
 
   public toPublicSessionForViewer(
@@ -140,11 +181,19 @@ export class SessionStore {
     viewer: { role: 'admin' } | { role: 'member'; memberId?: string }
   ): PublicSession {
     const { adminKey: _adminKey, ...pub } = session;
+    const prunedAnnotations = pruneExpiredAnnotations(pub.annotations ?? {});
+    const ensuredSettings = normalizeAnnotationSettings(pub.annotationSettings);
     if (viewer.role === 'admin') {
-      return pub;
+      return {
+        ...pub,
+        annotations: prunedAnnotations,
+        annotationSettings: ensuredSettings,
+      };
     }
     return {
       ...pub,
+      annotations: prunedAnnotations,
+      annotationSettings: ensuredSettings,
       slides: pub.slides.map((slide) => {
         if (slide.type !== 'feedback' || slide.showResultsLive) {
           return slide;
@@ -218,6 +267,8 @@ export class SessionStore {
       isPresenting: false,
       members: [],
       questions: [],
+      annotations: {},
+      annotationSettings: { ...DEFAULT_ANNOTATION_SETTINGS },
     };
 
     this.sessions.set(code, session);
@@ -511,6 +562,8 @@ export class SessionStore {
           pinned: false,
         },
       ],
+      annotations: {},
+      annotationSettings: { ...DEFAULT_ANNOTATION_SETTINGS },
     };
 
     this.sessions.set(code, session);

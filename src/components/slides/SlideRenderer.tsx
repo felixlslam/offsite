@@ -24,6 +24,7 @@ export function SlideRenderer({
   onFeedbackControl,
   onToggleQAVote,
   onAdminQAAction,
+  annotationOverlay,
 }: {
   slide: Slide;
   mode: 'edit' | 'present' | 'member';
@@ -58,6 +59,7 @@ export function SlideRenderer({
     questionId: string,
     action: 'pin' | 'unpin' | 'toggleAnswered' | 'delete'
   ) => void;
+  annotationOverlay?: React.ReactNode;
 }) {
   if (slide.type === 'content') {
     return (
@@ -74,6 +76,7 @@ export function SlideRenderer({
           onChangeSlide?.({ ...slide, elements })
         }
         onInsertCanvasElement={onInsertCanvasElement}
+        overlay={annotationOverlay}
       />
     );
   }

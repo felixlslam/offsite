@@ -26,6 +26,7 @@ import {
   type SlideThemeConfig,
 } from '../../../shared/types';
 import { AvatarBadge } from '../AvatarBadge';
+import { ConfirmDialog } from '../ConfirmDialog';
 
 function QuestionResultsCard({
   question,
@@ -56,8 +57,8 @@ function QuestionResultsCard({
           </p>
           <div className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-400/20 text-amber-500 font-extrabold text-base shrink-0">
             <Star className="w-4 h-4 fill-amber-400" />
-            <span>{avg}</span>
-            <span className="text-xs font-medium opacity-75">({values.length})</span>
+            <span className={theme.isDark ? 'text-amber-300' : 'text-amber-700'}>{avg}</span>
+            <span className={`text-xs font-medium ${theme.isDark ? 'text-amber-200/80' : 'text-amber-800/80'}`}>({values.length})</span>
           </div>
         </div>
 
@@ -197,7 +198,10 @@ export function FeedbackSlideView({
   const [draftAnswers, setDraftAnswers] = useState<Record<string, string | number>>(
     existingSubmission?.answers ?? {}
   );
+  const [hoveredRating, setHoveredRating] = useState<Record<string, number>>({});
   const [justSaved, setJustSaved] = useState(false);
+  const [emptySubmitNotice, setEmptySubmitNotice] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [memberTab, setMemberTab] = useState<'form' | 'results'>(
     slide.showResultsLive ? 'results' : 'form'
   );
@@ -206,6 +210,7 @@ export function FeedbackSlideView({
 
   useEffect(() => {
     setDraftAnswers(existingSubmission?.answers ?? {});
+    setEmptySubmitNotice(false);
   }, [slide.id, existingSubmission]);
 
   // Automatically bring everyone onto the revealed feedback screen when Admin clicks Show Feedback
@@ -224,6 +229,19 @@ export function FeedbackSlideView({
     0,
     Math.min(Math.max(0, slide.questions.length - 1), slide.activeQuestionIndex ?? 0)
   );
+
+  const answeredCount = slide.questions.filter((q) => {
+    const val = draftAnswers[q.id];
+    if (typeof val === 'number') return val > 0;
+    if (typeof val === 'string') return val.trim().length > 0;
+    return false;
+  }).length;
+
+  const hasUnsavedChanges = existingSubmission
+    ? slide.questions.some(
+        (q) => (draftAnswers[q.id] ?? '') !== (existingSubmission.answers[q.id] ?? '')
+      )
+    : false;
 
   if (mode === 'edit' && onChangeSlide) {
     const addQuestion = (kind: FeedbackQuestionKind) => {
@@ -294,7 +312,7 @@ export function FeedbackSlideView({
               {onFeedbackControl && submissions.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => onFeedbackControl({ resetResponses: true })}
+                  onClick={() => setConfirmClear(true)}
                   className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -306,10 +324,11 @@ export function FeedbackSlideView({
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
+              <label htmlFor="feedback-slide-title" className="block text-xs font-semibold text-slate-500 mb-1">
                 Slide Title
               </label>
               <input
+                id="feedback-slide-title"
                 type="text"
                 value={slide.title}
                 onChange={(e) => onChangeSlide({ ...slide, title: e.target.value })}
@@ -317,10 +336,11 @@ export function FeedbackSlideView({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
+              <label htmlFor="feedback-slide-description" className="block text-xs font-semibold text-slate-500 mb-1">
                 Description
               </label>
               <input
+                id="feedback-slide-description"
                 type="text"
                 value={slide.description ?? ''}
                 onChange={(e) => onChangeSlide({ ...slide, description: e.target.value })}
@@ -340,6 +360,7 @@ export function FeedbackSlideView({
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-400">Q{idx + 1}</span>
                     <select
+                      aria-label={`Question ${idx + 1} type`}
                       value={q.kind}
                       onChange={(e) => {
                         const kind = e.target.value as FeedbackQuestionKind;
@@ -372,6 +393,8 @@ export function FeedbackSlideView({
                     <button
                       type="button"
                       disabled={idx === 0}
+                      aria-label={`Move question ${idx + 1} up`}
+                      title="Move question up"
                       onClick={() => {
                         const questions = [...slide.questions];
                         [questions[idx - 1], questions[idx]] = [
@@ -382,11 +405,13 @@ export function FeedbackSlideView({
                       }}
                       className="p-1.5 rounded-lg hover:bg-white disabled:opacity-30 cursor-pointer"
                     >
-                      <ArrowUp className="w-3.5 h-3.5" />
+                      <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       disabled={idx === slide.questions.length - 1}
+                      aria-label={`Move question ${idx + 1} down`}
+                      title="Move question down"
                       onClick={() => {
                         const questions = [...slide.questions];
                         [questions[idx + 1], questions[idx]] = [
@@ -397,11 +422,13 @@ export function FeedbackSlideView({
                       }}
                       className="p-1.5 rounded-lg hover:bg-white disabled:opacity-30 cursor-pointer"
                     >
-                      <ArrowDown className="w-3.5 h-3.5" />
+                      <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       disabled={slide.questions.length <= 1}
+                      aria-label={`Delete question ${idx + 1}`}
+                      title="Delete question"
                       onClick={() =>
                         onChangeSlide({
                           ...slide,
@@ -410,13 +437,14 @@ export function FeedbackSlideView({
                       }
                       className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
 
                 <input
                   type="text"
+                  aria-label={`Question ${idx + 1} prompt`}
                   value={q.prompt}
                   onChange={(e) => {
                     const questions = slide.questions.map((item) =>
@@ -433,6 +461,7 @@ export function FeedbackSlideView({
                       <div key={oIdx} className="flex items-center gap-2">
                         <input
                           type="text"
+                          aria-label={`Question ${idx + 1} choice ${oIdx + 1}`}
                           value={opt}
                           onChange={(e) => {
                             const nextOpts = (q.options ?? []).map((o, i) =>
@@ -448,6 +477,8 @@ export function FeedbackSlideView({
                         <button
                           type="button"
                           disabled={(q.options?.length ?? 0) <= 2}
+                          aria-label={`Remove question ${idx + 1} choice ${oIdx + 1}`}
+                          title="Remove choice"
                           onClick={() => {
                             const nextOpts = (q.options ?? []).filter((_, i) => i !== oIdx);
                             const questions = slide.questions.map((item) =>
@@ -457,7 +488,7 @@ export function FeedbackSlideView({
                           }}
                           className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     ))}
@@ -510,6 +541,19 @@ export function FeedbackSlideView({
             </button>
           </div>
         </div>
+
+        <ConfirmDialog
+          open={confirmClear}
+          title="Clear all feedback responses?"
+          description="All attendee answers for this feedback set will be removed. This cannot be undone."
+          confirmLabel="Clear Responses"
+          tone="danger"
+          onConfirm={() => {
+            setConfirmClear(false);
+            onFeedbackControl?.({ resetResponses: true });
+          }}
+          onCancel={() => setConfirmClear(false)}
+        />
       </div>
     );
   }
@@ -520,6 +564,14 @@ export function FeedbackSlideView({
     (mode === 'member' && slide.showResultsLive && memberTab === 'results');
 
   const activeQuestion = slide.questions[safeQuestionIdx];
+  const amberBadgeClass = theme.isDark
+    ? 'bg-amber-500/20 text-amber-300 border-amber-400/35'
+    : 'bg-amber-50 text-amber-800 border-amber-200';
+  const amberLockClass = theme.isDark
+    ? 'bg-amber-500/20 text-amber-300'
+    : 'bg-amber-100 text-amber-800';
+  const indigoTextClass = theme.isDark ? 'text-indigo-300' : 'text-indigo-700';
+  const emeraldTextClass = theme.isDark ? 'text-emerald-300' : 'text-emerald-700';
 
   return (
     <div
@@ -527,15 +579,19 @@ export function FeedbackSlideView({
     >
       <div className="w-full max-w-4xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/25 text-xs font-bold uppercase tracking-wider">
-            <ClipboardList className="w-3.5 h-3.5" />
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-bold uppercase tracking-wider ${amberBadgeClass}`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
             Feedback Session
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {slide.isLocked && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-500 text-xs font-semibold">
-                <Lock className="w-3.5 h-3.5" />
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${amberLockClass}`}
+              >
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                 Submissions Locked
               </span>
             )}
@@ -650,7 +706,7 @@ export function FeedbackSlideView({
                   </p>
                 </div>
                 <div className="text-right">
-                  <span className="text-3xl font-extrabold text-indigo-500 tabular-nums">
+                  <span className={`text-3xl font-extrabold tabular-nums ${indigoTextClass}`}>
                     {submissions.length}
                   </span>
                   {onlineMembersCount > 0 && (
@@ -689,7 +745,11 @@ export function FeedbackSlideView({
                   key={q.id}
                   className={`rounded-2xl border px-5 py-3.5 flex items-center gap-3 ${theme.surfaceClass} ${theme.borderClass}`}
                 >
-                  <span className="w-7 h-7 rounded-lg bg-indigo-500/15 text-indigo-500 text-xs font-extrabold flex items-center justify-center shrink-0">
+                  <span
+                    className={`w-7 h-7 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 ${
+                      theme.isDark ? 'bg-indigo-500/20 text-indigo-300' : 'bg-indigo-50 text-indigo-700'
+                    }`}
+                  >
                     Q{idx + 1}
                   </span>
                   <span className="font-semibold text-sm md:text-base">{q.prompt}</span>
@@ -702,6 +762,11 @@ export function FeedbackSlideView({
             onSubmit={(e) => {
               e.preventDefault();
               if (slide.isLocked || !onSubmitFeedback) return;
+              if (answeredCount === 0) {
+                setEmptySubmitNotice(true);
+                return;
+              }
+              setEmptySubmitNotice(false);
               onSubmitFeedback(draftAnswers);
               setJustSaved(true);
               setTimeout(() => setJustSaved(false), 3000);
@@ -714,35 +779,60 @@ export function FeedbackSlideView({
                 className={`rounded-2xl border p-5 space-y-3 ${theme.surfaceClass} ${theme.borderClass}`}
               >
                 <p className="font-bold text-base">
-                  <span className="opacity-50 mr-2">{idx + 1}.</span>
+                  <span className="opacity-65 mr-2">{idx + 1}.</span>
                   {q.prompt}
                 </p>
 
                 {q.kind === 'rating' && (
-                  <div className="flex items-center gap-2 pt-1">
+                  <div
+                    className="flex flex-wrap items-center gap-2 pt-1"
+                    onMouseLeave={() =>
+                      setHoveredRating((prev) => ({ ...prev, [q.id]: 0 }))
+                    }
+                  >
                     {[1, 2, 3, 4, 5].map((star) => {
-                      const active = Number(draftAnswers[q.id] ?? 0) >= star;
+                      const selectedVal = Number(draftAnswers[q.id] ?? 0);
+                      const hoverVal = hoveredRating[q.id] ?? 0;
+                      const active = (hoverVal > 0 ? hoverVal : selectedVal) >= star;
+                      const isPressed = selectedVal === star;
                       return (
                         <button
                           key={star}
                           type="button"
                           disabled={slide.isLocked}
+                          aria-pressed={isPressed}
                           aria-label={`Rate ${star} out of 5 stars`}
-                          onClick={() =>
-                            setDraftAnswers((prev) => ({ ...prev, [q.id]: star }))
-                          }
-                          className={`p-2 rounded-xl border transition cursor-pointer disabled:cursor-default ${
+                          onMouseEnter={() => {
+                            if (!slide.isLocked) {
+                              setHoveredRating((prev) => ({ ...prev, [q.id]: star }));
+                            }
+                          }}
+                          onClick={() => {
+                            setEmptySubmitNotice(false);
+                            setDraftAnswers((prev) => ({ ...prev, [q.id]: star }));
+                          }}
+                          className={`min-w-11 min-h-11 px-2.5 py-2 rounded-xl border transition cursor-pointer disabled:cursor-default inline-flex flex-col items-center justify-center gap-0.5 ${
                             active
-                              ? 'bg-amber-400/20 border-amber-400 text-amber-500 scale-105'
-                              : `${theme.borderClass} opacity-60 hover:opacity-100`
+                              ? theme.isDark
+                                ? 'bg-amber-400/20 border-amber-400 text-amber-300 scale-105'
+                                : 'bg-amber-50 border-amber-400 text-amber-700 scale-105'
+                              : `${theme.borderClass} opacity-75 hover:opacity-100`
                           }`}
                         >
-                          <Star className={`w-6 h-6 ${active ? 'fill-amber-400' : ''}`} />
+                          <Star
+                            className={`w-5 h-5 ${active ? 'fill-amber-400 text-amber-500' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span className="text-[10px] font-bold leading-none">{star}</span>
                         </button>
                       );
                     })}
                     {draftAnswers[q.id] && (
-                      <span className="ml-2 text-sm font-bold text-amber-500">
+                      <span
+                        className={`ml-2 text-sm font-bold ${
+                          theme.isDark ? 'text-amber-300' : 'text-amber-700'
+                        }`}
+                      >
                         {draftAnswers[q.id]} / 5
                       </span>
                     )}
@@ -757,11 +847,13 @@ export function FeedbackSlideView({
                         <button
                           key={opt}
                           type="button"
+                          aria-pressed={selected}
                           disabled={slide.isLocked}
-                          onClick={() =>
-                            setDraftAnswers((prev) => ({ ...prev, [q.id]: opt }))
-                          }
-                          className={`px-4 py-2 rounded-xl text-sm font-semibold border transition cursor-pointer disabled:cursor-default ${
+                          onClick={() => {
+                            setEmptySubmitNotice(false);
+                            setDraftAnswers((prev) => ({ ...prev, [q.id]: opt }));
+                          }}
+                          className={`px-4 py-2 min-h-10 rounded-xl text-sm font-semibold border transition cursor-pointer disabled:cursor-default ${
                             selected
                               ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
                               : `${theme.borderClass} hover:border-indigo-400`
@@ -782,34 +874,55 @@ export function FeedbackSlideView({
                     rows={3}
                     disabled={slide.isLocked}
                     value={String(draftAnswers[q.id] ?? '')}
-                    onChange={(e) =>
-                      setDraftAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      setEmptySubmitNotice(false);
+                      setDraftAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
+                    }}
                     placeholder="Type your response..."
-                    className={`w-full rounded-xl border p-3 text-sm bg-white/80 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${theme.borderClass}`}
+                    className={`w-full rounded-xl border p-3 text-sm bg-white/90 text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${theme.borderClass}`}
                   />
                 )}
               </div>
             ))}
 
+            {emptySubmitNotice && (
+              <p role="alert" className="text-xs font-semibold text-rose-600">
+                Please answer at least one question before submitting.
+              </p>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              {existingSubmission || justSaved ? (
-                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-500">
-                  <CheckCircle2 className="w-4 h-4" />
-                  {justSaved
-                    ? 'Feedback saved! Waiting for host to show responses.'
-                    : 'Submitted! Waiting for host to show responses (you can still update).'}
-                </span>
-              ) : (
-                <span className={`text-xs font-medium ${theme.mutedTextClass}`}>
-                  Your answers stay private until the host shows them on screen.
-                </span>
-              )}
+              <div className="space-y-0.5">
+                <p className={`text-xs font-bold ${theme.mutedTextClass}`}>
+                  {answeredCount} of {slide.questions.length} answered
+                  {existingSubmission && (
+                    <span className="ml-2">
+                      · {hasUnsavedChanges ? 'Unsaved changes' : 'Up to date'}
+                    </span>
+                  )}
+                </p>
+                {existingSubmission || justSaved ? (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className={`inline-flex items-center gap-1.5 text-sm font-semibold ${emeraldTextClass}`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    {justSaved
+                      ? 'Feedback saved! Waiting for host to show responses.'
+                      : 'Submitted! Waiting for host to show responses (you can still update).'}
+                  </span>
+                ) : (
+                  <span className={`text-xs font-medium ${theme.mutedTextClass}`}>
+                    Your answers stay private until the host shows them on screen.
+                  </span>
+                )}
+              </div>
 
               <button
                 type="submit"
                 disabled={slide.isLocked}
-                className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-sm shadow-md transition cursor-pointer"
+                className="px-6 py-3 min-h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-sm shadow-md transition cursor-pointer"
               >
                 {existingSubmission ? 'Update Feedback' : 'Submit Feedback'}
               </button>

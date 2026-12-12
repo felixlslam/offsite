@@ -1,12 +1,20 @@
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
   ArrowDown,
   ArrowUp,
   Copy,
   Layers,
   Loader2,
+  Lock,
   Plus,
   Trash2,
   Type,
+  Unlock,
   Upload,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -31,6 +39,13 @@ import {
 
 const COLOR_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#0ea5e9', '#8b5cf6'];
 
+const TEXT_SCALES = [
+  { label: 'S', sub: '85%', value: 0.85 },
+  { label: 'M', sub: '100%', value: 1 },
+  { label: 'L', sub: '115%', value: 1.15 },
+  { label: 'XL', sub: '135%', value: 1.35 },
+];
+
 export function ElementInspector({
   element,
   allElements,
@@ -47,6 +62,8 @@ export function ElementInspector({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const isLocked = Boolean(element.locked);
 
   const bringForward = () => {
     const maxZ = Math.max(...allElements.map((e) => e.zIndex), 1);
@@ -66,11 +83,13 @@ export function ElementInspector({
       x: Math.min(CANVAS_WIDTH - element.width, element.x + 28),
       y: Math.min(CANVAS_HEIGHT - element.height, element.y + 28),
       zIndex: maxZ + 1,
+      locked: false,
     };
     onChangeAllElements([...allElements, copy]);
   };
 
   const remove = () => {
+    if (isLocked) return;
     onChangeAllElements(allElements.filter((e) => e.id !== element.id));
   };
 
@@ -91,55 +110,79 @@ export function ElementInspector({
   return (
     <div className="p-4 space-y-5 text-sm">
       {/* Header & Common Actions */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full">
           {element.type} element
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => onChangeElement({ ...element, locked: !isLocked })}
+            title={isLocked ? 'Unlock Element' : 'Lock Element'}
+            aria-label={isLocked ? 'Unlock element' : 'Lock element'}
+            aria-pressed={isLocked}
+            className={`p-1.5 rounded-lg cursor-pointer transition ${
+              isLocked
+                ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            {isLocked ? (
+              <Lock className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Unlock className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
           <button
             type="button"
             onClick={bringForward}
             title="Bring Forward"
+            aria-label="Bring forward"
             className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
-            <Layers className="w-4 h-4" />
+            <Layers className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={sendBackward}
             title="Send Backward"
+            aria-label="Send backward"
             className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
-            <ArrowDown className="w-4 h-4" />
+            <ArrowDown className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={duplicate}
             title="Duplicate"
+            aria-label="Duplicate element"
             className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
-            <Copy className="w-4 h-4" />
+            <Copy className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             type="button"
+            disabled={isLocked}
             onClick={remove}
-            title="Delete Element"
-            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer"
+            title={isLocked ? 'Unlock element to delete' : 'Delete Element'}
+            aria-label="Delete element"
+            className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {/* Position & Size */}
-      <div>
-        <p className="text-xs font-semibold text-slate-500 mb-2">Position &amp; Size (1280×720)</p>
+      <div className="space-y-3">
+        <p className="text-xs font-semibold text-slate-500">Position &amp; Size (1280×720)</p>
         <div className="grid grid-cols-2 gap-2">
           <NumField
             label="X"
             value={element.x}
             min={0}
             max={CANVAS_WIDTH - element.width}
+            disabled={isLocked}
             onChange={(v) => onChangeElement({ ...element, x: v })}
           />
           <NumField
@@ -147,6 +190,7 @@ export function ElementInspector({
             value={element.y}
             min={0}
             max={CANVAS_HEIGHT - element.height}
+            disabled={isLocked}
             onChange={(v) => onChangeElement({ ...element, y: v })}
           />
           <NumField
@@ -154,6 +198,7 @@ export function ElementInspector({
             value={element.width}
             min={120}
             max={CANVAS_WIDTH - element.x}
+            disabled={isLocked}
             onChange={(v) => onChangeElement({ ...element, width: v })}
           />
           <NumField
@@ -161,7 +206,111 @@ export function ElementInspector({
             value={element.height}
             min={60}
             max={CANVAS_HEIGHT - element.y}
+            disabled={isLocked}
             onChange={(v) => onChangeElement({ ...element, height: v })}
+          />
+        </div>
+
+        {/* Canvas Alignment Bar */}
+        <div>
+          <p className="text-[11px] font-medium text-slate-500 mb-1.5">Align on Slide</p>
+          <div className="grid grid-cols-6 gap-1 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              disabled={isLocked}
+              title="Align Left"
+              aria-label="Align left on slide"
+              onClick={() => onChangeElement({ ...element, x: 0 })}
+              className="p-1.5 rounded-lg hover:bg-white text-slate-600 hover:text-indigo-700 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+            >
+              <AlignStartVertical className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={isLocked}
+              title="Center Horizontally"
+              aria-label="Center horizontally on slide"
+              onClick={() =>
+                onChangeElement({
+                  ...element,
+                  x: Math.round((CANVAS_WIDTH - element.width) / 2),
+                })
+              }
+              className="p-1.5 rounded-lg hover:bg-white text-slate-600 hover:text-indigo-700 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+            >
+              <AlignCenterVertical className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={isLocked}
+              title="Align Right"
+              aria-label="Align right on slide"
+              onClick={() =>
+                onChangeElement({ ...element, x: CANVAS_WIDTH - element.width })
+              }
+              className="p-1.5 rounded-lg hover:bg-white text-slate-600 hover:text-indigo-700 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+            >
+              <AlignEndVertical className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={isLocked}
+              title="Align Top"
+              aria-label="Align top on slide"
+              onClick={() => onChangeElement({ ...element, y: 0 })}
+              className="p-1.5 rounded-lg hover:bg-white text-slate-600 hover:text-indigo-700 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+            >
+              <AlignStartHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={isLocked}
+              title="Center Vertically"
+              aria-label="Center vertically on slide"
+              onClick={() =>
+                onChangeElement({
+                  ...element,
+                  y: Math.round((CANVAS_HEIGHT - element.height) / 2),
+                })
+              }
+              className="p-1.5 rounded-lg hover:bg-white text-slate-600 hover:text-indigo-700 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+            >
+              <AlignCenterHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={isLocked}
+              title="Align Bottom"
+              aria-label="Align bottom on slide"
+              onClick={() =>
+                onChangeElement({ ...element, y: CANVAS_HEIGHT - element.height })
+              }
+              className="p-1.5 rounded-lg hover:bg-white text-slate-600 hover:text-indigo-700 disabled:opacity-40 cursor-pointer flex items-center justify-center"
+            >
+              <AlignEndHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* Opacity */}
+        <div>
+          <label
+            htmlFor="inspector-element-opacity"
+            className="flex justify-between text-xs font-medium text-slate-600 mb-1"
+          >
+            <span>Opacity</span>
+            <span>{Math.round((element.opacity ?? 1) * 100)}%</span>
+          </label>
+          <input
+            id="inspector-element-opacity"
+            type="range"
+            min={10}
+            max={100}
+            value={Math.round((element.opacity ?? 1) * 100)}
+            onChange={(e) =>
+              onChangeElement({ ...element, opacity: Number(e.target.value) / 100 })
+            }
+            className="w-full"
           />
         </div>
       </div>
@@ -171,18 +320,47 @@ export function ElementInspector({
         <div className="space-y-3 border-t border-slate-100 pt-4">
           <button
             type="button"
+            disabled={isLocked}
             onClick={() => onStartEditText(element.id)}
-            className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Type className="w-3.5 h-3.5" />
-            Edit Rich Text &amp; Tables
+            <Type className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isLocked ? 'Unlock to Edit Text' : 'Edit Rich Text & Tables'}</span>
           </button>
+
+          <div>
+            <span className="block text-xs font-medium text-slate-600 mb-1">Text Scale</span>
+            <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-0.5">
+              {TEXT_SCALES.map((opt) => {
+                const currentScale = element.fontSizeScale ?? 1;
+                const isActive = Math.abs(currentScale - opt.value) < 0.05;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => onChangeElement({ ...element, fontSizeScale: opt.value })}
+                    className={`py-1 rounded-md text-[11px] font-semibold cursor-pointer transition ${
+                      isActive ? 'bg-white shadow-2xs text-indigo-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {opt.label} <span className="text-[10px] opacity-75">{opt.sub}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Background</label>
+              <label
+                htmlFor="inspector-text-bg"
+                className="block text-xs font-medium text-slate-600 mb-1"
+              >
+                Background
+              </label>
               <div className="flex items-center gap-1.5">
                 <input
+                  id="inspector-text-bg"
                   type="color"
                   value={
                     element.backgroundColor === 'transparent'
@@ -206,8 +384,14 @@ export function ElementInspector({
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Text Color</label>
+              <label
+                htmlFor="inspector-text-color"
+                className="block text-xs font-medium text-slate-600 mb-1"
+              >
+                Text Color
+              </label>
               <input
+                id="inspector-text-color"
                 type="color"
                 value={element.textColor.startsWith('#') ? element.textColor : '#0f172a'}
                 onChange={(e) => onChangeElement({ ...element, textColor: e.target.value })}
@@ -216,12 +400,77 @@ export function ElementInspector({
             </div>
           </div>
 
+          <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
+            <div>
+              <label
+                htmlFor="inspector-text-border-width"
+                className="flex justify-between text-xs font-medium text-slate-600 mb-1"
+              >
+                <span>Card Border</span>
+                <span>{element.borderWidth ?? 0}px</span>
+              </label>
+              <input
+                id="inspector-text-border-width"
+                type="range"
+                min={0}
+                max={4}
+                value={element.borderWidth ?? 0}
+                onChange={(e) =>
+                  onChangeElement({ ...element, borderWidth: Number(e.target.value) })
+                }
+                className="w-full"
+              />
+            </div>
+            <input
+              type="color"
+              aria-label="Card border color"
+              title="Card border color"
+              value={
+                element.borderColor && element.borderColor.startsWith('#')
+                  ? element.borderColor
+                  : '#cbd5e1'
+              }
+              onChange={(e) => onChangeElement({ ...element, borderColor: e.target.value })}
+              className="w-8 h-8 rounded border border-slate-200 cursor-pointer"
+            />
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">Card Shadow</span>
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+              {(
+                [
+                  { id: 'none', label: 'None' },
+                  { id: 'sm', label: 'Soft' },
+                  { id: 'md', label: 'Elevated' },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onChangeElement({ ...element, shadow: s.id })}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                    (element.shadow ?? 'none') === s.id
+                      ? 'bg-white shadow-2xs text-slate-900'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div>
-            <label className="flex justify-between text-xs font-medium text-slate-600 mb-1">
+            <label
+              htmlFor="inspector-text-padding"
+              className="flex justify-between text-xs font-medium text-slate-600 mb-1"
+            >
               <span>Padding</span>
               <span>{element.padding}px</span>
             </label>
             <input
+              id="inspector-text-padding"
               type="range"
               min={0}
               max={48}
@@ -232,11 +481,15 @@ export function ElementInspector({
           </div>
 
           <div>
-            <label className="flex justify-between text-xs font-medium text-slate-600 mb-1">
+            <label
+              htmlFor="inspector-text-radius"
+              className="flex justify-between text-xs font-medium text-slate-600 mb-1"
+            >
               <span>Corner Radius</span>
               <span>{element.borderRadius}px</span>
             </label>
             <input
+              id="inspector-text-radius"
               type="range"
               min={0}
               max={32}
@@ -355,6 +608,7 @@ export function ElementInspector({
           <input
             ref={fileInputRef}
             type="file"
+            aria-label="Upload image file"
             accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
             className="hidden"
             onChange={(e) => {
@@ -370,9 +624,9 @@ export function ElementInspector({
             className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             {uploading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Upload className="w-3.5 h-3.5" />
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             <span>{uploading ? 'Uploading...' : 'Upload Image File'}</span>
           </button>
@@ -380,8 +634,14 @@ export function ElementInspector({
           {uploadError && <p className="text-xs text-rose-600">{uploadError}</p>}
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Image URL</label>
+            <label
+              htmlFor="inspector-image-url"
+              className="block text-xs font-medium text-slate-600 mb-1"
+            >
+              Image URL
+            </label>
             <input
+              id="inspector-image-url"
               type="text"
               value={element.src}
               placeholder="https://... or /uploads/..."
@@ -391,8 +651,14 @@ export function ElementInspector({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Caption</label>
+            <label
+              htmlFor="inspector-image-caption"
+              className="block text-xs font-medium text-slate-600 mb-1"
+            >
+              Caption
+            </label>
             <input
+              id="inspector-image-caption"
               type="text"
               value={element.caption ?? ''}
               placeholder="Optional caption overlay"
@@ -420,11 +686,15 @@ export function ElementInspector({
           </div>
 
           <div>
-            <label className="flex justify-between text-xs font-medium text-slate-600 mb-1">
+            <label
+              htmlFor="inspector-image-radius"
+              className="flex justify-between text-xs font-medium text-slate-600 mb-1"
+            >
               <span>Corner Radius</span>
               <span>{element.borderRadius}px</span>
             </label>
             <input
+              id="inspector-image-radius"
               type="range"
               min={0}
               max={40}
@@ -488,8 +758,14 @@ export function ElementInspector({
         return (
           <div className="space-y-3 border-t border-slate-100 pt-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Timeline Title</label>
+              <label
+                htmlFor="inspector-timeline-title"
+                className="block text-xs font-medium text-slate-600 mb-1"
+              >
+                Timeline Title
+              </label>
               <input
+                id="inspector-timeline-title"
                 type="text"
                 value={element.title ?? ''}
                 onChange={(e) => onChangeElement({ ...element, title: e.target.value })}
@@ -577,8 +853,8 @@ export function ElementInspector({
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" />
-                  Add
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  <span>Add</span>
                 </button>
               </div>
             </div>
@@ -597,6 +873,7 @@ export function ElementInspector({
                         {granularity === 'date' && (
                           <input
                             type="date"
+                            aria-label={`Milestone ${idx + 1} date`}
                             value={raw}
                             onChange={(e) => updateEventPeriod(ev.id, e.target.value)}
                             className="rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold"
@@ -605,6 +882,7 @@ export function ElementInspector({
                         {granularity === 'month' && (
                           <div className="flex items-center gap-1">
                             <select
+                              aria-label={`Milestone ${idx + 1} month`}
                               value={secondPart || '01'}
                               onChange={(e) =>
                                 updateEventPeriod(ev.id, `${yearPart || '2026'}-${e.target.value}`)
@@ -619,6 +897,7 @@ export function ElementInspector({
                             </select>
                             <input
                               type="number"
+                              aria-label={`Milestone ${idx + 1} year`}
                               min={1990}
                               max={2100}
                               value={Number(yearPart) || 2026}
@@ -635,6 +914,7 @@ export function ElementInspector({
                         {granularity === 'quarter' && (
                           <div className="flex items-center gap-1">
                             <select
+                              aria-label={`Milestone ${idx + 1} quarter`}
                               value={secondPart || 'Q1'}
                               onChange={(e) =>
                                 updateEventPeriod(ev.id, `${yearPart || '2026'}-${e.target.value}`)
@@ -649,6 +929,7 @@ export function ElementInspector({
                             </select>
                             <input
                               type="number"
+                              aria-label={`Milestone ${idx + 1} year`}
                               min={1990}
                               max={2100}
                               value={Number(yearPart) || 2026}
@@ -665,6 +946,7 @@ export function ElementInspector({
                         {granularity === 'year' && (
                           <input
                             type="number"
+                            aria-label={`Milestone ${idx + 1} year`}
                             min={1990}
                             max={2100}
                             value={Number(raw) || 2026}
@@ -678,6 +960,8 @@ export function ElementInspector({
                         <button
                           type="button"
                           disabled={idx === 0}
+                          aria-label={`Move milestone ${idx + 1} up`}
+                          title="Move milestone up"
                           onClick={() => {
                             const events = [...element.events];
                             [events[idx - 1], events[idx]] = [events[idx], events[idx - 1]];
@@ -685,11 +969,13 @@ export function ElementInspector({
                           }}
                           className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
                         >
-                          <ArrowUp className="w-3 h-3" />
+                          <ArrowUp className="w-3 h-3" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
                           disabled={idx === element.events.length - 1}
+                          aria-label={`Move milestone ${idx + 1} down`}
+                          title="Move milestone down"
                           onClick={() => {
                             const events = [...element.events];
                             [events[idx + 1], events[idx]] = [events[idx], events[idx + 1]];
@@ -697,10 +983,12 @@ export function ElementInspector({
                           }}
                           className="p-1 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
                         >
-                          <ArrowDown className="w-3 h-3" />
+                          <ArrowDown className="w-3 h-3" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
+                          aria-label={`Delete milestone ${idx + 1}`}
+                          title="Delete milestone"
                           onClick={() =>
                             onChangeElement({
                               ...element,
@@ -709,13 +997,14 @@ export function ElementInspector({
                           }
                           className="p-1 rounded text-rose-500 hover:bg-rose-50 cursor-pointer"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
                         </button>
                       </div>
                     </div>
 
                     <input
                       type="text"
+                      aria-label={`Milestone ${idx + 1} title`}
                       value={ev.title}
                       placeholder="Milestone title"
                       onChange={(e) => {
@@ -728,6 +1017,7 @@ export function ElementInspector({
                     />
                     <input
                       type="text"
+                      aria-label={`Milestone ${idx + 1} description`}
                       value={ev.description}
                       placeholder="Short description"
                       onChange={(e) => {
@@ -740,6 +1030,7 @@ export function ElementInspector({
                     />
                     <div className="flex items-center justify-between gap-2">
                       <select
+                        aria-label={`Milestone ${idx + 1} status`}
                         value={ev.status}
                         onChange={(e) => {
                           const events = element.events.map((item) =>
@@ -757,6 +1048,7 @@ export function ElementInspector({
                       </select>
                       <input
                         type="color"
+                        aria-label={`Milestone ${idx + 1} color`}
                         value={ev.color}
                         onChange={(e) => {
                           const events = element.events.map((item) =>
@@ -840,8 +1132,14 @@ function ChartInspector({
   return (
     <div className="space-y-3 border-t border-slate-100 pt-4">
       <div>
-        <label className="block text-xs font-medium text-slate-600 mb-1">Chart Title</label>
+        <label
+          htmlFor="inspector-chart-title"
+          className="block text-xs font-medium text-slate-600 mb-1"
+        >
+          Chart Title
+        </label>
         <input
+          id="inspector-chart-title"
           type="text"
           value={element.title}
           onChange={(e) => onChangeElement({ ...element, title: e.target.value })}
@@ -850,7 +1148,7 @@ function ChartInspector({
       </div>
 
       <div>
-        <label className="block text-xs font-medium text-slate-600 mb-1">Chart Type</label>
+        <span className="block text-xs font-medium text-slate-600 mb-1">Chart Type</span>
         <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
           {(['bar', 'line', 'area', 'pie'] as const).map((ct) => (
             <button
@@ -903,6 +1201,7 @@ function ChartInspector({
             <div key={idx} className="flex items-center gap-1.5">
               <input
                 type="color"
+                aria-label={`Series ${idx + 1} color`}
                 value={element.colors[idx % element.colors.length] ?? '#6366f1'}
                 onChange={(e) => {
                   const colors = [...element.colors];
@@ -913,6 +1212,7 @@ function ChartInspector({
               />
               <input
                 type="text"
+                aria-label={`Series ${idx + 1} name`}
                 defaultValue={key}
                 onBlur={(e) => renameSeries(idx, e.target.value.trim())}
                 className="flex-1 rounded border border-slate-200 px-2 py-1 text-xs"
@@ -920,10 +1220,12 @@ function ChartInspector({
               {element.seriesKeys.length > 1 && (
                 <button
                   type="button"
+                  aria-label={`Remove series ${key}`}
+                  title="Remove series"
                   onClick={() => removeSeries(idx)}
                   className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 className="w-3 h-3" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -951,6 +1253,7 @@ function ChartInspector({
             >
               <input
                 type="text"
+                aria-label={`Row ${rIdx + 1} label`}
                 value={row.name}
                 onChange={(e) => {
                   const data = element.data.map((item, i) =>
@@ -964,6 +1267,7 @@ function ChartInspector({
                 <input
                   key={k}
                   type="number"
+                  aria-label={`${row.name} ${k} value`}
                   value={Number(row[k] ?? 0)}
                   onChange={(e) => {
                     const data = element.data.map((item, i) =>
@@ -978,6 +1282,8 @@ function ChartInspector({
               {element.data.length > 1 && (
                 <button
                   type="button"
+                  aria-label={`Remove row ${row.name}`}
+                  title="Remove row"
                   onClick={() =>
                     onChangeElement({
                       ...element,
@@ -986,7 +1292,7 @@ function ChartInspector({
                   }
                   className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer shrink-0"
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 className="w-3 h-3" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -1002,12 +1308,14 @@ function NumField({
   value,
   min,
   max,
+  disabled,
   onChange,
 }: {
   label: string;
   value: number;
   min: number;
   max: number;
+  disabled?: boolean;
   onChange: (val: number) => void;
 }) {
   return (
@@ -1015,6 +1323,7 @@ function NumField({
       <span className="text-[11px] font-bold text-slate-400 w-4">{label}</span>
       <input
         type="number"
+        disabled={disabled}
         value={Math.round(value)}
         min={min}
         max={max}
@@ -1024,7 +1333,7 @@ function NumField({
             onChange(Math.max(min, Math.min(max, parsed)));
           }
         }}
-        className="w-full bg-transparent text-xs font-semibold text-slate-800 focus:outline-none"
+        className="w-full bg-transparent text-xs font-semibold text-slate-800 disabled:opacity-50 focus:outline-none"
       />
     </label>
   );

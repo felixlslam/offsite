@@ -17,27 +17,39 @@ import {
   KeyRound,
   Layout,
   LayoutGrid,
+  Loader2,
   Lock,
   MessageSquare,
+  PenLine,
   Play,
   Plus,
   Radio,
+  Redo2,
   Sliders,
   Square,
   Table2,
   Trash2,
   Type,
+  Undo2,
   Unlock,
+  Wifi,
+  WifiOff,
   Clock,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   SLIDE_THEMES,
+  type AnnotationStampKind,
+  type AnnotationTool,
   type CanvasElement,
   type PublicSession,
   type Slide,
   type SlideThemeId,
 } from '../../shared/types';
+import { AnnotationOverlay } from '../components/annotations/AnnotationOverlay';
+import { AnnotationToolbar } from '../components/annotations/AnnotationToolbar';
+import { useAnnotations } from '../components/annotations/useAnnotations';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ElementInspector } from '../components/canvas/ElementInspector';
 import { RichTextToolbar } from '../components/canvas/RichTextElementView';
 import { MembersStrip } from '../components/MembersStrip';
@@ -285,6 +297,8 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
   // Unlock form state when opening admin link without stored key
   const [keyInput, setKeyInput] = useState('');
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [showKey, setShowKey] = useState(false);
+  const keyInputRef = useRef<HTMLInputElement>(null);
 
   // Studio UI states
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
@@ -297,12 +311,67 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
   const [addSlideOpen, setAddSlideOpen] = useState(false);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [copiedType, setCopiedType] = useState<'join' | 'admin' | null>(null);
+  const [copyAnnouncement, setCopyAnnouncement] = useState('');
   const [presentStageMode, setPresentStageMode] = useState(false);
   const [presentQaOpen, setPresentQaOpen] = useState(false);
+  const [confirmEndPresent, setConfirmEndPresent] = useState(false);
+  const [connStatus, setConnStatus] = useState<'connected' | 'reconnecting' | 'reconnected'>(
+    'connected'
+  );
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const wasDisconnectedRef = useRef(false);
+  const [annotateOpen, setAnnotateOpen] = useState(false);
+  const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('pen');
+  const [annotationColor, setAnnotationColor] = useState('#ef4444');
+  const [annotationWidth, setAnnotationWidth] = useState(6);
+  const [annotationStamp, setAnnotationStamp] = useState<AnnotationStampKind>('check');
+  const [annotationsVisible, setAnnotationsVisible] = useState(true);
+  const [history, setHistory] = useState<{ past: Slide[][]; future: Slide[][] }>({
+    past: [],
+    future: [],
+  });
+  const [actionToast, setActionToast] = useState<{ message: string; showUndo?: boolean } | null>(
+    null
+  );
+  const [historyAnnouncement, setHistoryAnnouncement] = useState('');
+
+  const addSlideMenuRef = useRef<HTMLDivElement | null>(null);
+  const addSlideBtnRef = useRef<HTMLButtonElement | null>(null);
+  const layoutMenuRef = useRef<HTMLDivElement | null>(null);
+  const layoutBtnRef = useRef<HTMLButtonElement | null>(null);
+  const presentQaBtnRef = useRef<HTMLButtonElement | null>(null);
+  const slidePillRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const lastCoalescedAtRef = useRef(0);
+  const actionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slidesRef = useRef<Slide[]>([]);
+  slidesRef.current = session?.slides ?? [];
 
   // Debounced slide sync + dirty protection to prevent drag snap-back
   const slideSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingLocalSlidesRef = useRef(false);
+
+  const liveSlideIdxForHook = session
+    ? Math.max(0, Math.min(session.slides.length - 1, session.currentSlideIndex))
+    : 0;
+  const liveSlideForHook = session?.slides[liveSlideIdxForHook];
+
+  const annotations = useAnnotations({
+    code,
+    slideId: liveSlideForHook?.id ?? '',
+    isPresenting: Boolean(presentStageMode && session?.isPresenting && authValid),
+    role: 'admin',
+    adminKey: adminKey ?? undefined,
+    initialAnnotations: session?.annotations,
+    initialSettings: session?.annotationSettings,
+  });
+
+  useEffect(() => {
+    if (!presentStageMode) {
+      setAnnotateOpen(false);
+      setAnnotationTool('mouse');
+    }
+  }, [presentStageMode]);
 
   // Initial load & auth verification
   useEffect(() => {
@@ -328,6 +397,12 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
     const socket = getSocket();
 
     const joinAsAdmin = () => {
+      if (wasDisconnectedRef.current) {
+        wasDisconnectedRef.current = false;
+        setConnStatus('reconnected');
+      } else {
+        setConnStatus('connected');
+      }
       socket.emit(
         'session:join',
         { code, role: 'admin', adminKey },
@@ -337,6 +412,16 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
           }
         }
       );
+    };
+
+    const onDisconnect = () => {
+      wasDisconnectedRef.current = true;
+      setConnStatus('reconnecting');
+    };
+
+    const onReconnectAttempt = () => {
+      wasDisconnectedRef.current = true;
+      setConnStatus('reconnecting');
     };
 
     const onState = (next: PublicSession) => {
@@ -365,6 +450,8 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
     };
 
     socket.on('connect', joinAsAdmin);
+    socket.on('disconnect', onDisconnect);
+    socket.io.on('reconnect_attempt', onReconnectAttempt);
     socket.on('session:state', onState);
 
     if (socket.connected) {
@@ -373,46 +460,121 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
 
     return () => {
       socket.off('connect', joinAsAdmin);
+      socket.off('disconnect', onDisconnect);
+      socket.io.off('reconnect_attempt', onReconnectAttempt);
       socket.off('session:state', onState);
     };
   }, [code, adminKey, authValid]);
+
+  useEffect(() => {
+    if (connStatus !== 'reconnected') return;
+    const t = setTimeout(() => setConnStatus('connected'), 2500);
+    return () => clearTimeout(t);
+  }, [connStatus]);
+
+  // Auto-scroll active slide pill into view in Presenter Dock
+  useEffect(() => {
+    if (!presentStageMode || !session) return;
+    const idx = Math.max(0, Math.min(session.slides.length - 1, session.currentSlideIndex));
+    const pill = slidePillRefs.current[idx];
+    if (!pill) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    pill.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      inline: 'center',
+      block: 'nearest',
+    });
+  }, [presentStageMode, session?.currentSlideIndex, session?.slides.length]);
 
   // Keyboard shortcuts during Presentation Mode
   useEffect(() => {
     if (!presentStageMode || !session || !adminKey) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
+      if (document.querySelector('dialog[open]')) return;
+
+      if (e.key === 'Escape' && presentQaOpen) {
+        e.preventDefault();
+        setPresentQaOpen(false);
+        presentQaBtnRef.current?.focus();
+        return;
+      }
+
+      const target = e.target;
       if (
-        target &&
+        target instanceof HTMLElement &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.isContentEditable)
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          target.closest('[role="toolbar"]'))
       ) {
         return;
       }
-      if (e.key === 'ArrowRight' || e.key === ' ') {
+      if (annotateOpen && (e.metaKey || e.ctrlKey)) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' || key === 'y') {
+          e.preventDefault();
+          if (key === 'y' || e.shiftKey) {
+            annotations.redo();
+          } else {
+            annotations.undo();
+          }
+          return;
+        }
+      }
+
+      if (e.key === ' ') {
+        if (
+          target instanceof HTMLElement &&
+          target.closest('button, a, select, input, textarea, [contenteditable="true"], [role="toolbar"]')
+        ) {
+          return;
+        }
+      }
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
         const nextIdx = Math.min(session.slides.length - 1, session.currentSlideIndex + 1);
         if (nextIdx !== session.currentSlideIndex) {
           getSocket().emit('admin:navigate', { code, adminKey, slideIndex: nextIdx });
           setActiveSlideIndex(nextIdx);
         }
-      } else if (e.key === 'ArrowLeft') {
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         const prevIdx = Math.max(0, session.currentSlideIndex - 1);
         if (prevIdx !== session.currentSlideIndex) {
           getSocket().emit('admin:navigate', { code, adminKey, slideIndex: prevIdx });
           setActiveSlideIndex(prevIdx);
         }
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        if (session.currentSlideIndex !== 0) {
+          getSocket().emit('admin:navigate', { code, adminKey, slideIndex: 0 });
+          setActiveSlideIndex(0);
+        }
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        const lastIdx = Math.max(0, session.slides.length - 1);
+        if (session.currentSlideIndex !== lastIdx) {
+          getSocket().emit('admin:navigate', { code, adminKey, slideIndex: lastIdx });
+          setActiveSlideIndex(lastIdx);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [presentStageMode, session, adminKey, code]);
+  }, [presentStageMode, presentQaOpen, session, adminKey, code, annotateOpen, annotations]);
 
   const flushSlidesToServer = (slidesToSave: Slide[], slideIdx?: number) => {
     if (!adminKey) return;
     hasPendingLocalSlidesRef.current = true;
+    setSaveState('saving');
+    if (saveResetTimerRef.current) {
+      clearTimeout(saveResetTimerRef.current);
+      saveResetTimerRef.current = null;
+    }
     if (slideSaveTimerRef.current) {
       clearTimeout(slideSaveTimerRef.current);
     }
@@ -422,12 +584,34 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
         { code, adminKey, slides: slidesToSave, currentSlideIndex: slideIdx },
         () => {
           hasPendingLocalSlidesRef.current = false;
+          setSaveState('saved');
+          if (saveResetTimerRef.current) clearTimeout(saveResetTimerRef.current);
+          saveResetTimerRef.current = setTimeout(() => setSaveState('idle'), 2500);
         }
       );
     }, 180);
   };
 
-  const updateSlides = (nextSlides: Slide[], nextActiveIdx?: number) => {
+  const updateSlides = (
+    nextSlides: Slide[],
+    nextActiveIdx?: number,
+    historyMode: 'immediate' | 'coalesce' | 'none' = 'coalesce'
+  ) => {
+    const prevSlides = slidesRef.current;
+    if (historyMode !== 'none' && prevSlides.length > 0) {
+      const now = Date.now();
+      const shouldPush =
+        historyMode === 'immediate' || now - lastCoalescedAtRef.current > 600;
+      lastCoalescedAtRef.current = now;
+      if (shouldPush) {
+        const snapshot = structuredClone(prevSlides);
+        setHistory((h) => ({
+          past: [...h.past.slice(-39), snapshot],
+          future: [],
+        }));
+      }
+    }
+
     setSession((prev) => (prev ? { ...prev, slides: nextSlides } : prev));
     if (typeof nextActiveIdx === 'number') {
       setActiveSlideIndex(nextActiveIdx);
@@ -435,10 +619,118 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
     flushSlidesToServer(nextSlides, nextActiveIdx);
   };
 
+  const handleUndo = () => {
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const previous = h.past[h.past.length - 1];
+      const currentSnapshot = structuredClone(slidesRef.current);
+      const nextIdx = Math.max(0, Math.min(previous.length - 1, activeSlideIndex));
+      setSession((prev) => (prev ? { ...prev, slides: previous } : prev));
+      setActiveSlideIndex(nextIdx);
+      setEditingTextId(null);
+      setSelectedElementId(null);
+      flushSlidesToServer(previous, nextIdx);
+      setHistoryAnnouncement('Undid change');
+      return {
+        past: h.past.slice(0, -1),
+        future: [currentSnapshot, ...h.future.slice(0, 39)],
+      };
+    });
+  };
+
+  const handleRedo = () => {
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const next = h.future[0];
+      const currentSnapshot = structuredClone(slidesRef.current);
+      const nextIdx = Math.max(0, Math.min(next.length - 1, activeSlideIndex));
+      setSession((prev) => (prev ? { ...prev, slides: next } : prev));
+      setActiveSlideIndex(nextIdx);
+      setEditingTextId(null);
+      setSelectedElementId(null);
+      flushSlidesToServer(next, nextIdx);
+      setHistoryAnnouncement('Redid change');
+      return {
+        past: [...h.past.slice(-39), currentSnapshot],
+        future: h.future.slice(1),
+      };
+    });
+  };
+
+  // Global Studio Undo/Redo shortcuts + Escape/outside-click popover close
+  useEffect(() => {
+    if (presentStageMode || !authValid) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (e.key === 'Escape') {
+        if (addSlideOpen) {
+          setAddSlideOpen(false);
+          addSlideBtnRef.current?.focus();
+        }
+        if (layoutMenuOpen) {
+          setLayoutMenuOpen(false);
+          layoutBtnRef.current?.focus();
+        }
+        return;
+      }
+
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      if (key === 'y' || e.shiftKey) {
+        handleRedo();
+      } else {
+        handleUndo();
+      }
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (addSlideMenuRef.current && !addSlideMenuRef.current.contains(target)) {
+        setAddSlideOpen(false);
+      }
+      if (layoutMenuRef.current && !layoutMenuRef.current.contains(target)) {
+        setLayoutMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presentStageMode, authValid, activeSlideIndex, addSlideOpen, layoutMenuOpen]);
+
+  const showToast = (message: string, showUndo = false) => {
+    setActionToast({ message, showUndo });
+    if (actionToastTimerRef.current) clearTimeout(actionToastTimerRef.current);
+    actionToastTimerRef.current = setTimeout(() => setActionToast(null), 5000);
+  };
+
   const handleUnlock = async (e: FormEvent) => {
     e.preventDefault();
     const candidate = keyInput.trim();
-    if (!candidate) return;
+    if (!candidate) {
+      setKeyError('Enter the admin host key to unlock.');
+      keyInputRef.current?.focus();
+      return;
+    }
     const valid = await verifyAdminKey(code, candidate);
     if (valid) {
       saveAdminKey(code, candidate);
@@ -446,19 +738,28 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
       setKeyError(null);
     } else {
       setKeyError('Invalid admin host key for this session.');
+      keyInputRef.current?.focus();
     }
   };
 
   const copyToClipboard = (text: string, which: 'join' | 'admin') => {
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedType(which);
+    setCopyAnnouncement(which === 'join' ? 'Copied join link' : 'Copied admin link');
     setTimeout(() => setCopiedType(null), 2000);
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm font-medium text-slate-500">
-        Loading Admin Studio...
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+        <div
+          role="status"
+          className="bg-white rounded-3xl border border-slate-200 shadow-sm px-8 py-7 flex flex-col items-center gap-3 text-center"
+        >
+          <Loader2 className="w-6 h-6 text-indigo-600 motion-safe:animate-spin" aria-hidden="true" />
+          <p className="text-sm font-semibold text-slate-700">Loading Admin Studio…</p>
+          <p className="text-xs text-slate-500">Preparing slides and live room state</p>
+        </div>
       </div>
     );
   }
@@ -497,24 +798,52 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
             </p>
           </div>
 
-          <form onSubmit={handleUnlock} className="space-y-3">
-            <input
-              id="host-admin-key"
-              name="adminKey"
-              aria-label="Admin host key"
-              type="password"
-              value={keyInput}
-              onChange={(e) => {
-                setKeyInput(e.target.value);
-                setKeyError(null);
-              }}
-              placeholder="Paste admin host key..."
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-            />
-            {keyError && <p className="text-xs font-semibold text-rose-600">{keyError}</p>}
+          <form onSubmit={handleUnlock} noValidate className="space-y-3">
+            <div>
+              <label htmlFor="host-admin-key" className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                Admin Host Key
+              </label>
+              <div className="relative">
+                <input
+                  ref={keyInputRef}
+                  id="host-admin-key"
+                  name="adminKey"
+                  type={showKey ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  spellCheck={false}
+                  aria-invalid={Boolean(keyError)}
+                  aria-describedby={keyError ? 'host-admin-key-error' : undefined}
+                  value={keyInput}
+                  onChange={(e) => {
+                    setKeyInput(e.target.value);
+                    setKeyError(null);
+                  }}
+                  placeholder="Paste admin host key..."
+                  className={`w-full rounded-xl border pl-3.5 pr-11 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 ${
+                    keyError
+                      ? 'border-rose-400 focus:ring-rose-500/30'
+                      : 'border-slate-200 focus:ring-indigo-500/30'
+                  }`}
+                />
+                <button
+                  type="button"
+                  aria-pressed={showKey}
+                  aria-label={showKey ? 'Hide admin host key' : 'Show admin host key'}
+                  onClick={() => setShowKey((prev) => !prev)}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 min-w-8 min-h-8 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 inline-flex items-center justify-center cursor-pointer"
+                >
+                  {showKey ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+                </button>
+              </div>
+              {keyError && (
+                <p id="host-admin-key-error" role="alert" className="mt-1.5 text-xs font-semibold text-rose-600">
+                  {keyError}
+                </p>
+              )}
+            </div>
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm cursor-pointer"
+              className="w-full py-2.5 min-h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm cursor-pointer"
             >
               Unlock Admin Studio
             </button>
@@ -558,20 +887,31 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
       setActiveSlideIndex(clamped);
     };
 
+    const progressPct =
+      session.slides.length > 0 ? ((liveIdx + 1) / session.slides.length) * 100 : 0;
+
     return (
       <div className="h-screen flex flex-col bg-slate-950 text-white overflow-hidden">
         {/* Presenter Top Bar */}
-        <header className="h-14 px-4 sm:px-6 bg-slate-900/90 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold">
-              <Radio className="w-3.5 h-3.5 animate-pulse" />
-              PRESENTING
+        <header className="relative h-14 px-3 sm:px-6 bg-slate-900/90 border-b border-white/10 flex items-center justify-between gap-2 sm:gap-3 shrink-0 z-30">
+          <div
+            aria-hidden="true"
+            className="absolute bottom-0 left-0 h-0.5 bg-indigo-500 transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <span className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold shrink-0">
+              <Radio className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" />
+              <span className="hidden sm:inline">PRESENTING</span>
+              <span className="sm:hidden">LIVE</span>
             </span>
-            <h1 className="text-sm font-bold truncate text-slate-100">{session.title}</h1>
+            <h1 className="sr-only sm:not-sr-only sm:block text-sm font-bold truncate text-slate-100">
+              {session.title}
+            </h1>
             <button
               type="button"
               onClick={() => copyToClipboard(joinUrl, 'join')}
-              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-mono text-slate-200 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-mono text-slate-200 cursor-pointer shrink-0"
               title="Copy member join URL"
             >
               {copiedType === 'join' ? (
@@ -579,47 +919,103 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
-              <span>Join: {session.id}</span>
+              <span>{copiedType === 'join' ? 'Copied!' : `Join: ${session.id}`}</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <MembersStrip members={session.members} dark />
 
             <button
               type="button"
-              onClick={() => setPresentQaOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                presentQaOpen
+              aria-label="Toggle annotation tools"
+              aria-pressed={annotateOpen}
+              onClick={() => {
+                setAnnotateOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setAnnotationTool((t) => (t === 'mouse' ? 'pen' : t));
+                  } else {
+                    setAnnotationTool('mouse');
+                  }
+                  return next;
+                });
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-10 sm:min-h-9 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                annotateOpen
                   ? 'bg-indigo-600 border-indigo-500 text-white'
                   : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/20'
-              }`}
+                }`}
             >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Q&amp;A ({session.questions.length})</span>
+              <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Annotate</span>
+              {annotations.items.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/20 text-white">
+                  {annotations.items.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              ref={presentQaBtnRef}
+              type="button"
+              aria-expanded={presentQaOpen}
+              aria-label={`Toggle Q&A drawer (${session.questions.length} questions)`}
+              onClick={() => setPresentQaOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-10 sm:min-h-9 rounded-xl text-xs font-bold border transition cursor-pointer ${presentQaOpen
+                ? 'bg-indigo-600 border-indigo-500 text-white'
+                : 'bg-white/10 border-white/15 text-slate-100 hover:bg-white/20'
+                }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Q&amp;A ({session.questions.length})</span>
+              <span className="sm:hidden">{session.questions.length}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setPresentStageMode(false)}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+              className="px-2.5 sm:px-3 py-1.5 min-h-10 sm:min-h-9 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
             >
-              Edit Slides
+              <span className="hidden sm:inline">Edit Slides</span>
+              <span className="sm:hidden">Edit</span>
             </button>
 
             <button
               type="button"
-              onClick={() => {
-                socket.emit('admin:setPresent', { code, adminKey, isPresenting: false });
-                setPresentStageMode(false);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold cursor-pointer"
+              aria-label="End presentation"
+              onClick={() => setConfirmEndPresent(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-10 sm:min-h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs font-bold cursor-pointer"
             >
-              <Square className="w-3 h-3 fill-white" />
+              <Square className="w-3 h-3 fill-white" aria-hidden="true" />
               <span>End</span>
             </button>
           </div>
         </header>
+
+        {connStatus !== 'connected' && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`px-4 py-1.5 text-xs font-semibold flex items-center justify-center gap-2 shrink-0 ${
+              connStatus === 'reconnecting'
+                ? 'bg-amber-500/20 text-amber-200 border-b border-amber-500/30'
+                : 'bg-emerald-500/20 text-emerald-200 border-b border-emerald-500/30'
+            }`}
+          >
+            {connStatus === 'reconnecting' ? (
+              <>
+                <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Connection lost — reconnecting…</span>
+              </>
+            ) : (
+              <>
+                <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Back online — synced</span>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Main Presenter Stage + Optional Q&A Drawer */}
         <div className="flex-1 flex min-h-0 relative">
@@ -627,9 +1023,37 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
             {liveSlide && (
               <div className="w-full h-full flex items-center justify-center">
                 {liveSlide.type === 'content' ? (
-                  <SlideRenderer slide={liveSlide} mode="present" />
+                  <SlideRenderer
+                    slide={liveSlide}
+                    mode="present"
+                    annotationOverlay={
+                      <AnnotationOverlay
+                        slideId={liveSlide.id}
+                        items={annotations.items}
+                        drafts={annotations.drafts}
+                        lasers={annotations.lasers}
+                        recentBadges={annotations.recentBadges}
+                        visible={annotationsVisible}
+                        active={annotateOpen && annotationTool !== 'mouse' && annotations.canAnnotate}
+                        tool={annotationTool}
+                        color={annotationColor}
+                        strokeWidth={annotationWidth}
+                        stamp={annotationStamp}
+                        role="admin"
+                        myAuthorId={annotations.myAuthorId}
+                        myAuthorName={annotations.myAuthorName}
+                        showAnnotatorNames={annotations.settings.showAnnotatorNames}
+                        logicalSize={{ width: 1280, height: 720 }}
+                        onAdd={annotations.addAnnotation}
+                        onUpdate={annotations.updateAnnotation}
+                        onDelete={annotations.deleteAnnotation}
+                        onDraft={annotations.emitDraft}
+                        onLaser={annotations.emitLaser}
+                      />
+                    }
+                  />
                 ) : (
-                  <div className="w-full h-full max-w-5xl rounded-3xl overflow-hidden shadow-2xl border border-white/10">
+                  <div className="relative w-full h-full max-w-5xl rounded-3xl overflow-hidden shadow-2xl border border-white/10">
                     <SlideRenderer
                       slide={liveSlide}
                       mode="present"
@@ -650,6 +1074,28 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                         })
                       }
                     />
+                    <AnnotationOverlay
+                      slideId={liveSlide.id}
+                      items={annotations.items}
+                      drafts={annotations.drafts}
+                      lasers={annotations.lasers}
+                      recentBadges={annotations.recentBadges}
+                      visible={annotationsVisible}
+                      active={annotateOpen && annotationTool !== 'mouse' && annotations.canAnnotate}
+                      tool={annotationTool}
+                      color={annotationColor}
+                      strokeWidth={annotationWidth}
+                      stamp={annotationStamp}
+                      role="admin"
+                      myAuthorId={annotations.myAuthorId}
+                      myAuthorName={annotations.myAuthorName}
+                      showAnnotatorNames={annotations.settings.showAnnotatorNames}
+                      onAdd={annotations.addAnnotation}
+                      onUpdate={annotations.updateAnnotation}
+                      onDelete={annotations.deleteAnnotation}
+                      onDraft={annotations.emitDraft}
+                      onLaser={annotations.emitLaser}
+                    />
                   </div>
                 )}
               </div>
@@ -666,6 +1112,35 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                 }
               />
             </aside>
+          )}
+
+          {annotateOpen && (
+            <AnnotationToolbar
+              role="admin"
+              tool={annotationTool}
+              color={annotationColor}
+              strokeWidth={annotationWidth}
+              stamp={annotationStamp}
+              visible={annotationsVisible}
+              canAnnotate={annotations.canAnnotate}
+              canUndo={annotations.canUndo}
+              canRedo={annotations.canRedo}
+              settings={annotations.settings}
+              announcement={annotations.announcement}
+              onSelectTool={setAnnotationTool}
+              onSelectColor={setAnnotationColor}
+              onSelectStrokeWidth={setAnnotationWidth}
+              onSelectStamp={setAnnotationStamp}
+              onToggleVisible={() => setAnnotationsVisible((v) => !v)}
+              onUndo={annotations.undo}
+              onRedo={annotations.redo}
+              onClear={annotations.clearAnnotations}
+              onUpdateSettings={annotations.updateSettings}
+              onClose={() => {
+                setAnnotateOpen(false);
+                setAnnotationTool('mouse');
+              }}
+            />
           )}
         </div>
 
@@ -693,17 +1168,20 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
           </div>
 
           {/* Slide Jump Pills */}
-          <div className="hidden md:flex items-center gap-1.5 overflow-x-auto max-w-xl py-1">
+          <div className="hidden md:flex items-center gap-1.5 overflow-x-auto max-w-3xl py-1">
             {session.slides.map((s, idx) => (
               <button
                 key={s.id}
+                ref={(el) => {
+                  slidePillRefs.current[idx] = el;
+                }}
                 type="button"
+                aria-current={idx === liveIdx ? 'step' : undefined}
                 onClick={() => goToSlide(idx)}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  idx === liveIdx
-                    ? 'bg-white text-slate-900 shadow'
-                    : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                }`}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${idx === liveIdx
+                  ? 'bg-white text-slate-900 shadow'
+                  : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                  }`}
               >
                 {idx + 1}. {s.title}
               </button>
@@ -798,11 +1276,29 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
               </>
             )}
 
-            <span className="text-xs font-mono text-slate-400 md:hidden">
+            <span className="text-xs font-mono text-slate-300 md:hidden">
               {liveIdx + 1} / {session.slides.length}
             </span>
           </div>
         </footer>
+
+        <span role="status" aria-live="polite" className="sr-only">
+          {copyAnnouncement}
+        </span>
+
+        <ConfirmDialog
+          open={confirmEndPresent}
+          title="End live presentation?"
+          description="All attendees will immediately return to the waiting lobby. You can resume presenting anytime."
+          confirmLabel="End Presentation"
+          tone="danger"
+          onConfirm={() => {
+            setConfirmEndPresent(false);
+            socket.emit('admin:setPresent', { code, adminKey, isPresenting: false });
+            setPresentStageMode(false);
+          }}
+          onCancel={() => setConfirmEndPresent(false)}
+        />
       </div>
     );
   }
@@ -816,20 +1312,30 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
     activeSlide?.type === 'content'
       ? activeSlide.elements.find((el) => el.id === selectedElementId) ?? null
       : null;
+  const editingElement =
+    activeSlide?.type === 'content' && editingTextId
+      ? activeSlide.elements.find((el) => el.id === editingTextId && el.type === 'text') ?? null
+      : null;
 
-  const replaceActiveSlide = (nextSlide: Slide) => {
+  const replaceActiveSlide = (
+    nextSlide: Slide,
+    historyMode: 'immediate' | 'coalesce' | 'none' = 'coalesce'
+  ) => {
     const nextSlides = session.slides.map((s, idx) => (idx === safeSlideIndex ? nextSlide : s));
-    updateSlides(nextSlides);
+    updateSlides(nextSlides, undefined, historyMode);
   };
 
   const addCanvasElement = (kind: CanvasElement['type']) => {
     if (!activeSlide || activeSlide.type !== 'content') return;
     const isDarkTheme = SLIDE_THEMES[activeSlide.theme]?.isDark ?? false;
     const el = createCanvasElement(kind, activeSlide.elements, isDarkTheme);
-    replaceActiveSlide({
-      ...activeSlide,
-      elements: [...activeSlide.elements, el],
-    });
+    replaceActiveSlide(
+      {
+        ...activeSlide,
+        elements: [...activeSlide.elements, el],
+      },
+      'immediate'
+    );
     setSelectedElementId(el.id);
     setEditingTextId(null);
     setRightTab('inspector');
@@ -838,19 +1344,67 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
   const applyLayoutPreset = (presetId: SlideLayoutPresetId) => {
     if (!activeSlide || activeSlide.type !== 'content') return;
     const isDarkTheme = SLIDE_THEMES[activeSlide.theme]?.isDark ?? false;
-    replaceActiveSlide({
-      ...activeSlide,
-      elements: buildLayoutElements(presetId, isDarkTheme),
-    });
+    const hadElements = activeSlide.elements.length > 0;
+    const presetLabel = SLIDE_LAYOUT_PRESETS.find((p) => p.id === presetId)?.label ?? 'Layout';
+    replaceActiveSlide(
+      {
+        ...activeSlide,
+        elements: buildLayoutElements(presetId, isDarkTheme),
+      },
+      'immediate'
+    );
     setSelectedElementId(null);
     setEditingTextId(null);
     setLayoutMenuOpen(false);
+    if (hadElements) {
+      showToast(`Applied ${presetLabel} layout`, true);
+    }
+  };
+
+  const switchSlideTheme = (nextThemeId: SlideThemeId) => {
+    if (!activeSlide) return;
+    const prevIsDark = SLIDE_THEMES[activeSlide.theme]?.isDark ?? false;
+    const nextIsDark = SLIDE_THEMES[nextThemeId]?.isDark ?? false;
+
+    if (activeSlide.type === 'content' && prevIsDark !== nextIsDark) {
+      const remappedElements = activeSlide.elements.map((el) => {
+        if (el.type !== 'text') return el;
+        let nextTextColor = el.textColor;
+        let nextBg = el.backgroundColor;
+        let nextBorder = el.borderColor;
+
+        if (nextIsDark) {
+          if (el.textColor === '#0f172a') nextTextColor = '#f8fafc';
+          else if (el.textColor === '#1e1b4b') nextTextColor = '#ffffff';
+          if (el.backgroundColor === '#f8fafc') nextBg = 'rgba(255,255,255,0.1)';
+          else if (el.backgroundColor === '#eef2ff') nextBg = 'rgba(99,102,241,0.22)';
+          if (el.borderColor === '#e2e8f0') nextBorder = 'rgba(255,255,255,0.18)';
+        } else {
+          if (el.textColor === '#f8fafc') nextTextColor = '#0f172a';
+          else if (el.textColor === '#ffffff') nextTextColor = '#1e1b4b';
+          if (el.backgroundColor === 'rgba(255,255,255,0.1)') nextBg = '#f8fafc';
+          else if (el.backgroundColor === 'rgba(99,102,241,0.22)') nextBg = '#eef2ff';
+          if (el.borderColor === 'rgba(255,255,255,0.18)') nextBorder = '#e2e8f0';
+        }
+
+        return {
+          ...el,
+          textColor: nextTextColor,
+          backgroundColor: nextBg,
+          borderColor: nextBorder,
+        };
+      });
+      replaceActiveSlide({ ...activeSlide, theme: nextThemeId, elements: remappedElements }, 'immediate');
+      return;
+    }
+
+    replaceActiveSlide({ ...activeSlide, theme: nextThemeId }, 'immediate');
   };
 
   const addNewSlide = (type: Slide['type']) => {
     const created = createDefaultSlide(type, session.slides.length);
     const nextSlides = [...session.slides, created];
-    updateSlides(nextSlides, nextSlides.length - 1);
+    updateSlides(nextSlides, nextSlides.length - 1, 'immediate');
     setSelectedElementId(null);
     setEditingTextId(null);
     setAddSlideOpen(false);
@@ -876,7 +1430,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
             onClick={() => navigate('/')}
             title="Back to Frontpage"
             aria-label="Back to Frontpage"
-            className="p-2 min-w-9 min-h-9 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0 inline-flex items-center justify-center"
+            className="p-2 min-w-10 min-h-10 sm:min-w-9 sm:min-h-9 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer shrink-0 inline-flex items-center justify-center"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -902,7 +1456,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
           />
 
           {/* Join Code & Share Links */}
-          <div className="hidden lg:flex items-center gap-1.5">
+          <div className="hidden sm:flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => copyToClipboard(joinUrl, 'join')}
@@ -914,14 +1468,20 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
               ) : (
                 <Copy className="w-3.5 h-3.5 text-slate-500" />
               )}
-              <span>Join:</span>
-              <span className="font-mono font-bold text-indigo-700">{session.id}</span>
+              {copiedType === 'join' ? (
+                <span className="text-emerald-700">Copied!</span>
+              ) : (
+                <>
+                  <span>Join:</span>
+                  <span className="font-mono font-bold text-indigo-700">{session.id}</span>
+                </>
+              )}
             </button>
 
             <button
               type="button"
               onClick={() => copyToClipboard(adminShareUrl, 'admin')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
+              className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-600 cursor-pointer"
               title="Copy secret Admin Host link"
             >
               {copiedType === 'admin' ? (
@@ -929,20 +1489,40 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
               ) : (
                 <KeyRound className="w-3.5 h-3.5 text-slate-500" />
               )}
-              <span>{copiedType === 'admin' ? 'Copied' : 'Admin Link'}</span>
+              <span>{copiedType === 'admin' ? 'Copied!' : 'Admin Link'}</span>
             </button>
 
             <a
               href={`/join/${session.id}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-600"
+              className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-600"
               title="Open Member View in a new tab"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>Member View</span>
             </a>
           </div>
+
+          {saveState !== 'idle' && (
+            <span
+              role="status"
+              aria-live="polite"
+              className="hidden md:inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 px-2 py-0.5 rounded-md bg-slate-100 shrink-0"
+            >
+              {saveState === 'saving' ? (
+                <>
+                  <Loader2 className="w-3 h-3 motion-safe:animate-spin" aria-hidden="true" />
+                  <span>Saving…</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                  <span className="text-emerald-700">Saved</span>
+                </>
+              )}
+            </span>
+          )}
         </div>
 
         {/* Right Side: Joined Members + Present CTA */}
@@ -952,13 +1532,37 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
           <button
             type="button"
             onClick={startPresenting}
-            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm shadow-indigo-500/20 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-10 sm:min-h-9 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm shadow-indigo-500/20 transition cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-white" />
             <span>{session.isPresenting ? 'Resume' : 'Present'}</span>
           </button>
         </div>
       </header>
+
+      {connStatus !== 'connected' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`px-4 py-1.5 text-xs font-semibold flex items-center justify-center gap-2 shrink-0 ${
+            connStatus === 'reconnecting'
+              ? 'bg-amber-100 text-amber-900 border-b border-amber-200'
+              : 'bg-emerald-100 text-emerald-900 border-b border-emerald-200'
+          }`}
+        >
+          {connStatus === 'reconnecting' ? (
+            <>
+              <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Connection lost — reconnecting…</span>
+            </>
+          ) : (
+            <>
+              <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Back online — synced</span>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Mobile Pane Switcher */}
       <nav
@@ -968,33 +1572,30 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
         <button
           type="button"
           onClick={() => setMobilePane('slides')}
-          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${
-            mobilePane === 'slides'
-              ? 'bg-white text-indigo-700 shadow-2xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
+          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${mobilePane === 'slides'
+            ? 'bg-white text-indigo-700 shadow-2xs'
+            : 'text-slate-600 hover:text-slate-900'
+            }`}
         >
           Slides ({session.slides.length})
         </button>
         <button
           type="button"
           onClick={() => setMobilePane('canvas')}
-          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${
-            mobilePane === 'canvas'
-              ? 'bg-white text-indigo-700 shadow-2xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
+          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${mobilePane === 'canvas'
+            ? 'bg-white text-indigo-700 shadow-2xs'
+            : 'text-slate-600 hover:text-slate-900'
+            }`}
         >
           Canvas
         </button>
         <button
           type="button"
           onClick={() => setMobilePane('inspector')}
-          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${
-            mobilePane === 'inspector'
-              ? 'bg-white text-indigo-700 shadow-2xs'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
+          className={`min-h-9 rounded-lg text-xs font-bold cursor-pointer transition ${mobilePane === 'inspector'
+            ? 'bg-white text-indigo-700 shadow-2xs'
+            : 'text-slate-600 hover:text-slate-900'
+            }`}
         >
           Inspector
         </button>
@@ -1004,18 +1605,20 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
       <div className="flex-1 flex min-h-0">
         {/* Left Slide Deck Rail */}
         <aside
-          className={`${
-            mobilePane === 'slides' ? 'flex w-full' : 'hidden'
-          } md:flex md:w-60 bg-white border-r border-slate-200 flex-col shrink-0`}
+          className={`${mobilePane === 'slides' ? 'flex w-full' : 'hidden'
+            } md:flex md:w-60 bg-white border-r border-slate-200 flex-col shrink-0`}
         >
-          <div className="p-3 border-b border-slate-100 flex items-center justify-between relative">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+          <div ref={addSlideMenuRef} className="p-3 border-b border-slate-100 flex items-center justify-between relative">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Slides ({session.slides.length})
             </span>
             <button
+              ref={addSlideBtnRef}
               type="button"
+              aria-expanded={addSlideOpen}
+              aria-haspopup="menu"
               onClick={() => setAddSlideOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-9 md:min-h-0 md:py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-10 md:min-h-0 md:py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Slide</span>
@@ -1086,55 +1689,65 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
               return (
                 <div
                   key={s.id}
-                  onClick={() => {
-                    setActiveSlideIndex(idx);
-                    setSelectedElementId(null);
-                    setEditingTextId(null);
-                    if (session.isPresenting) {
-                      socket.emit('admin:navigate', { code, adminKey, slideIndex: idx });
-                    }
-                  }}
-                  className={`group rounded-2xl border p-2.5 transition cursor-pointer ${
-                    isActive
-                      ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
+                  className={`group rounded-2xl border p-2.5 transition ${isActive
+                    ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
                 >
-                  <div className="flex items-center justify-between gap-1 mb-1.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[11px] font-bold text-slate-400 w-4">{idx + 1}</span>
-                      <SlideTypeIcon type={s.type} />
-                      <span className="text-xs font-bold text-slate-800 truncate">{s.title}</span>
+                  <button
+                    type="button"
+                    aria-current={isActive ? 'true' : undefined}
+                    onClick={() => {
+                      setActiveSlideIndex(idx);
+                      setSelectedElementId(null);
+                      setEditingTextId(null);
+                      if (session.isPresenting) {
+                        socket.emit('admin:navigate', { code, adminKey, slideIndex: idx });
+                      }
+                    }}
+                    className="w-full text-left cursor-pointer rounded-xl"
+                  >
+                    <div className="flex items-center justify-between gap-1 mb-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[11px] font-bold text-slate-500 w-4">{idx + 1}</span>
+                        <SlideTypeIcon type={s.type} />
+                        <span className="text-xs font-bold text-slate-800 truncate">{s.title}</span>
+                      </div>
                     </div>
-                  </div>
+
+                    <div
+                      className="h-14 rounded-xl border border-black/10 px-2.5 py-2 flex items-end justify-between text-[10px] font-semibold"
+                      style={{
+                        backgroundColor: theme.previewHex,
+                        color: theme.isDark ? '#e2e8f0' : '#475569',
+                      }}
+                    >
+                      <span className="capitalize">{s.type}</span>
+                      {s.type === 'content' && <span>{s.elements.length} items</span>}
+                      {s.type === 'poll' && <span>{Object.keys(s.votes).length} votes</span>}
+                      {s.type === 'feedback' && (
+                        <span>{Object.keys(s.responses).length} replies</span>
+                      )}
+                      {s.type === 'qa' && <span>{session.questions.length} Qs</span>}
+                    </div>
+                  </button>
 
                   <div
-                    className="h-14 rounded-xl border border-black/10 px-2.5 py-2 flex items-end justify-between text-[10px] font-semibold"
-                    style={{
-                      backgroundColor: theme.previewHex,
-                      color: theme.isDark ? '#e2e8f0' : '#475569',
-                    }}
+                    className={`mt-1.5 flex items-center justify-end gap-0.5 transition ${
+                      isActive
+                        ? 'opacity-100'
+                        : 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                    }`}
                   >
-                    <span className="capitalize">{s.type}</span>
-                    {s.type === 'content' && <span>{s.elements.length} items</span>}
-                    {s.type === 'poll' && <span>{Object.keys(s.votes).length} votes</span>}
-                    {s.type === 'feedback' && (
-                      <span>{Object.keys(s.responses).length} replies</span>
-                    )}
-                    {s.type === 'qa' && <span>{session.questions.length} Qs</span>}
-                  </div>
-
-                  <div className="mt-1.5 flex items-center justify-end gap-0.5 md:opacity-0 md:group-hover:opacity-100 transition">
                     <button
                       type="button"
                       disabled={idx === 0}
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         const slides = [...session.slides];
                         [slides[idx - 1], slides[idx]] = [slides[idx], slides[idx - 1]];
-                        updateSlides(slides, idx - 1);
+                        updateSlides(slides, idx - 1, 'immediate');
                       }}
-                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded hover:bg-white disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
+                      className="p-2 md:p-1.5 min-w-11 min-h-11 md:min-w-6 md:min-h-6 rounded hover:bg-white disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
                       title="Move up"
                       aria-label="Move slide up"
                     >
@@ -1143,13 +1756,12 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                     <button
                       type="button"
                       disabled={idx === session.slides.length - 1}
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         const slides = [...session.slides];
                         [slides[idx + 1], slides[idx]] = [slides[idx], slides[idx + 1]];
-                        updateSlides(slides, idx + 1);
+                        updateSlides(slides, idx + 1, 'immediate');
                       }}
-                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded hover:bg-white disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
+                      className="p-2 md:p-1.5 min-w-11 min-h-11 md:min-w-6 md:min-h-6 rounded hover:bg-white disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
                       title="Move down"
                       aria-label="Move slide down"
                     >
@@ -1157,8 +1769,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                     </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         const cloned: Slide = {
                           ...structuredClone(s),
                           id: crypto.randomUUID(),
@@ -1169,9 +1780,9 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                           cloned,
                           ...session.slides.slice(idx + 1),
                         ];
-                        updateSlides(slides, idx + 1);
+                        updateSlides(slides, idx + 1, 'immediate');
                       }}
-                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded hover:bg-white cursor-pointer inline-flex items-center justify-center"
+                      className="p-2 md:p-1.5 min-w-11 min-h-11 md:min-w-6 md:min-h-6 rounded hover:bg-white cursor-pointer inline-flex items-center justify-center"
                       title="Duplicate slide"
                       aria-label="Duplicate slide"
                     >
@@ -1180,14 +1791,14 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                     <button
                       type="button"
                       disabled={session.slides.length <= 1}
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         const slides = session.slides.filter((_, i) => i !== idx);
                         const nextIdx = Math.min(safeSlideIndex, slides.length - 1);
-                        updateSlides(slides, nextIdx);
+                        updateSlides(slides, nextIdx, 'immediate');
                         setSelectedElementId(null);
+                        showToast(`Deleted slide "${s.title}"`, true);
                       }}
-                      className="p-2 md:p-1 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded text-rose-500 hover:bg-rose-50 disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
+                      className="p-2 md:p-1.5 min-w-11 min-h-11 md:min-w-6 md:min-h-6 rounded text-rose-600 hover:bg-rose-50 disabled:opacity-30 cursor-pointer inline-flex items-center justify-center"
                       title="Delete slide"
                       aria-label="Delete slide"
                     >
@@ -1202,9 +1813,8 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
 
         {/* Center Canvas / Slide Editor */}
         <div
-          className={`${
-            mobilePane === 'canvas' ? 'flex' : 'hidden'
-          } md:flex flex-1 min-w-0 flex-col overflow-hidden`}
+          className={`${mobilePane === 'canvas' ? 'flex' : 'hidden'
+            } md:flex flex-1 min-w-0 flex-col overflow-hidden`}
         >
           {/* Contextual Slide Toolbar */}
           {activeSlide && (
@@ -1222,29 +1832,31 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                   <button
                     type="button"
                     onClick={() => setSnapToGrid((prev) => !prev)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                      snapToGrid
-                        ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
-                        : 'bg-white border-slate-200 text-slate-600'
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 min-h-9 md:min-h-0 rounded-xl text-xs font-semibold border cursor-pointer ${snapToGrid
+                      ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                      : 'bg-white border-slate-200 text-slate-600'
+                      }`}
                     title="Toggle 16px grid snap"
                   >
                     <Grid className="w-3.5 h-3.5" />
                     <span>Snap</span>
                   </button>
 
-                  <div className="relative">
+                  <div ref={layoutMenuRef} className="relative">
                     <button
+                      ref={layoutBtnRef}
                       type="button"
+                      aria-expanded={layoutMenuOpen}
+                      aria-haspopup="menu"
                       onClick={() => setLayoutMenuOpen((prev) => !prev)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-10 md:min-h-0 rounded-xl text-xs font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
                       title="Apply a slide layout preset"
                     >
                       <LayoutGrid className="w-3.5 h-3.5 text-indigo-600" />
                       <span>Layout</span>
                     </button>
                     {layoutMenuOpen && (
-                      <div className="absolute left-0 top-full mt-1.5 w-64 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5 animate-slide-in">
+                      <div className="absolute left-0 top-full mt-1.5 w-64 max-h-96 overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5 animate-slide-in">
                         <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                           Apply Slide Layout
                         </p>
@@ -1262,10 +1874,33 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                       </div>
                     )}
                   </div>
+
+                  <div className="w-px h-5 bg-slate-200 mx-1" />
+
+                  <button
+                    type="button"
+                    disabled={history.past.length === 0}
+                    onClick={handleUndo}
+                    aria-label="Undo"
+                    title="Undo (Cmd/Ctrl+Z)"
+                    className="p-1.5 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer inline-flex items-center justify-center"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={history.future.length === 0}
+                    onClick={handleRedo}
+                    aria-label="Redo"
+                    title="Redo (Cmd/Ctrl+Shift+Z)"
+                    className="p-1.5 min-w-9 min-h-9 md:min-w-0 md:min-h-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer inline-flex items-center justify-center"
+                  >
+                    <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Slide Title
                   </span>
                   <input
@@ -1282,7 +1917,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
 
               {/* Theme Picker */}
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-slate-400 mr-1">Theme</span>
+                <span className="text-xs font-semibold text-slate-500 mr-1">Theme</span>
                 {(Object.keys(SLIDE_THEMES) as SlideThemeId[]).map((tId) => {
                   const t = SLIDE_THEMES[tId];
                   const active = activeSlide.theme === tId;
@@ -1292,10 +1927,10 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                       type="button"
                       title={t.label}
                       aria-label={`Theme: ${t.label}`}
-                      onClick={() => replaceActiveSlide({ ...activeSlide, theme: tId })}
-                      className={`w-6 h-6 rounded-full border-2 cursor-pointer transition ${
-                        active ? 'border-indigo-600 scale-110' : 'border-slate-300'
-                      }`}
+                      aria-pressed={active}
+                      onClick={() => switchSlideTheme(tId)}
+                      className={`w-10 h-10 md:w-6 md:h-6 rounded-full border-2 cursor-pointer transition ${active ? 'border-indigo-600 scale-110' : 'border-slate-300'
+                        }`}
                       style={{ backgroundColor: t.previewHex }}
                     />
                   );
@@ -1304,30 +1939,42 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
             </div>
           )}
 
-          {/* Active Rich Text Formatting Bar */}
-          {activeSlide?.type === 'content' && editingTextId && (
-            <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-              <RichTextToolbar
-                editorRef={activeEditorRef}
-                onSyncHtml={(html) => {
-                  const nextElements = activeSlide.elements.map((el) =>
-                    el.id === editingTextId && el.type === 'text' ? { ...el, html } : el
-                  );
-                  replaceActiveSlide({ ...activeSlide, elements: nextElements });
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setEditingTextId(null)}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer shrink-0"
+          {/* Stage with Non-Shifting Floating Rich Text Toolbar & Layout Toast */}
+          <main className="relative flex-1 min-h-0 p-4 sm:p-6 overflow-hidden flex items-center justify-center">
+            {activeSlide?.type === 'content' && editingElement && editingElement.type === 'text' && (
+              <div
+                data-rich-toolbar="true"
+                className="absolute top-3 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100%-24px)] flex flex-wrap items-center justify-center gap-2"
               >
-                Done Editing
-              </button>
-            </div>
-          )}
+                <RichTextToolbar
+                  editorRef={activeEditorRef}
+                  fontSizeScale={editingElement.fontSizeScale ?? 1}
+                  onChangeFontSizeScale={(scale) => {
+                    const nextElements = activeSlide.elements.map((el) =>
+                      el.id === editingElement.id && el.type === 'text'
+                        ? { ...el, fontSizeScale: scale }
+                        : el
+                    );
+                    replaceActiveSlide({ ...activeSlide, elements: nextElements }, 'immediate');
+                  }}
+                  onSyncHtml={(html) => {
+                    const nextElements = activeSlide.elements.map((el) =>
+                      el.id === editingElement.id && el.type === 'text' ? { ...el, html } : el
+                    );
+                    replaceActiveSlide({ ...activeSlide, elements: nextElements });
+                  }}
+                />
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setEditingTextId(null)}
+                  className="px-3 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-lg cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  Done Editing
+                </button>
+              </div>
+            )}
 
-          {/* Stage */}
-          <main className="flex-1 min-h-0 p-4 sm:p-6 overflow-hidden flex items-center justify-center">
             {activeSlide && (
               <SlideRenderer
                 slide={activeSlide}
@@ -1353,24 +2000,48 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                 }
               />
             )}
+
+            {actionToast && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute bottom-4 left-1/2 -translate-x-1/2 z-40 inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-900/95 text-white text-xs font-semibold shadow-xl border border-white/15 animate-slide-in"
+              >
+                <span>{actionToast.message}</span>
+                {actionToast.showUndo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleUndo();
+                      setActionToast(null);
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-bold cursor-pointer"
+                  >
+                    Undo
+                  </button>
+                )}
+              </div>
+            )}
+
+            <span role="status" aria-live="polite" className="sr-only">
+              {historyAnnouncement || copyAnnouncement}
+            </span>
           </main>
         </div>
 
         {/* Right Sidebar: Inspector + Q&A Moderation */}
         <aside
-          className={`${
-            mobilePane === 'inspector' ? 'flex w-full' : 'hidden'
-          } md:flex md:w-80 bg-white border-l border-slate-200 flex-col shrink-0`}
+          className={`${mobilePane === 'inspector' ? 'flex w-full' : 'hidden'
+            } md:flex md:w-80 bg-white border-l border-slate-200 flex-col shrink-0`}
         >
           <div className="p-2 border-b border-slate-200 grid grid-cols-2 gap-1 bg-slate-50/70">
             <button
               type="button"
               onClick={() => setRightTab('inspector')}
-              className={`py-1.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                rightTab === 'inspector'
-                  ? 'bg-white text-indigo-700 shadow-2xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className={`py-1.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'inspector'
+                ? 'bg-white text-indigo-700 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+                }`}
             >
               <Sliders className="w-3.5 h-3.5" />
               <span>Inspector</span>
@@ -1378,11 +2049,10 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
             <button
               type="button"
               onClick={() => setRightTab('qa')}
-              className={`py-1.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                rightTab === 'qa'
-                  ? 'bg-white text-indigo-700 shadow-2xs'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className={`py-1.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${rightTab === 'qa'
+                ? 'bg-white text-indigo-700 shadow-2xs'
+                : 'text-slate-500 hover:text-slate-800'
+                }`}
             >
               <MessageSquare className="w-3.5 h-3.5" />
               <span>Q&amp;A ({session.questions.length})</span>
@@ -1405,7 +2075,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                       })
                     }
                     onChangeAllElements={(nextEls) =>
-                      replaceActiveSlide({ ...activeSlide, elements: nextEls })
+                      replaceActiveSlide({ ...activeSlide, elements: nextEls }, 'immediate')
                     }
                     onStartEditText={(id) => {
                       setSelectedElementId(id);
@@ -1417,7 +2087,7 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                     <div>
                       <label
                         htmlFor="slide-title-inspector"
-                        className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5"
+                        className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5"
                       >
                         Slide Title
                       </label>
@@ -1433,13 +2103,101 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
                       />
                     </div>
 
+                    {/* Slide Layers Overview */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Layers ({activeSlide.elements.length})
+                        </span>
+                      </div>
+                      {activeSlide.elements.length === 0 ? (
+                        <p className="text-xs text-slate-500 italic">
+                          No elements on this slide yet.
+                        </p>
+                      ) : (
+                        <div className="space-y-1 max-h-60 overflow-y-auto pr-0.5">
+                          {[...activeSlide.elements]
+                            .sort((a, b) => b.zIndex - a.zIndex)
+                            .map((el) => {
+                              const label = describeCanvasLayer(el);
+                              const isLocked = Boolean(el.locked);
+                              return (
+                                <div
+                                  key={el.id}
+                                  className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-indigo-50/60 px-2 py-1.5 transition"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedElementId(el.id)}
+                                    className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                                  >
+                                    <LayerTypeIcon type={el.type} />
+                                    <span className="text-xs font-semibold text-slate-800 truncate">
+                                      {label}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={isLocked ? `Unlock ${label}` : `Lock ${label}`}
+                                    title={isLocked ? 'Unlock layer' : 'Lock layer'}
+                                    onClick={() =>
+                                      replaceActiveSlide(
+                                        {
+                                          ...activeSlide,
+                                          elements: activeSlide.elements.map((item) =>
+                                            item.id === el.id
+                                              ? { ...item, locked: !isLocked }
+                                              : item
+                                          ),
+                                        },
+                                        'immediate'
+                                      )
+                                    }
+                                    className={`p-1 rounded-lg cursor-pointer ${isLocked
+                                        ? 'text-amber-700 bg-amber-100'
+                                        : 'text-slate-400 hover:text-slate-700 hover:bg-white'
+                                      }`}
+                                  >
+                                    {isLocked ? (
+                                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                                    ) : (
+                                      <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isLocked}
+                                    aria-label={`Delete ${label}`}
+                                    title={isLocked ? 'Unlock to delete' : 'Delete layer'}
+                                    onClick={() =>
+                                      replaceActiveSlide(
+                                        {
+                                          ...activeSlide,
+                                          elements: activeSlide.elements.filter(
+                                            (item) => item.id !== el.id
+                                          ),
+                                        },
+                                        'immediate'
+                                      )
+                                    }
+                                    className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-2">
                       <p className="font-bold text-slate-800">Canvas Tips</p>
                       <ul className="list-disc pl-4 space-y-1">
-                        <li>Click any widget to drag or resize it with the 8 handles.</li>
-                        <li>Double-click a text box for rich formatting, or type <strong>/</strong> for Timeline, Chart, Table &amp; Image macros.</li>
-                        <li>Use <strong>Layout</strong> in the toolbar to apply multi-column or grid templates.</li>
-                        <li>Press Delete/Backspace to remove a selected widget.</li>
+                        <li>Click any widget to drag or resize it; arrow keys nudge by 1px (Shift+Arrow 16px).</li>
+                        <li>Double-click a text box for rich formatting, Markdown shortcuts, or type <strong>/</strong> for macros.</li>
+                        <li>Use <strong>Layout</strong> for 8 presets, and <strong>Cmd/Ctrl+Z</strong> to undo any change.</li>
+                        <li>Press Delete/Backspace to remove an unlocked widget, or Cmd/Ctrl+D to duplicate.</li>
                       </ul>
                     </div>
                   </div>
@@ -1479,6 +2237,38 @@ export function AdminView({ code, keyFromUrl }: { code: string; keyFromUrl?: str
   );
 }
 
+function describeCanvasLayer(el: CanvasElement): string {
+  if (el.type === 'text') {
+    let plain = '';
+    if (typeof document !== 'undefined') {
+      const div = document.createElement('div');
+      div.innerHTML = el.html;
+      plain = (div.textContent ?? '').replace(/\s+/g, ' ').trim();
+    } else {
+      plain = el.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    return plain ? (plain.length > 26 ? `${plain.slice(0, 26)}…` : plain) : 'Empty Text Box';
+  }
+  if (el.type === 'table') {
+    return `Table (${el.rows.length}×${el.headers.length})`;
+  }
+  if (el.type === 'image') {
+    return el.caption?.trim() || el.alt?.trim() || 'Image';
+  }
+  if (el.type === 'timeline') {
+    return el.title?.trim() || 'Timeline';
+  }
+  return el.title?.trim() || 'Chart';
+}
+
+function LayerTypeIcon({ type }: { type: CanvasElement['type'] }) {
+  if (type === 'text') return <Type className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />;
+  if (type === 'table') return <Table2 className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />;
+  if (type === 'image') return <ImagePlus className="w-3.5 h-3.5 text-rose-600 shrink-0" aria-hidden="true" />;
+  if (type === 'timeline') return <Clock className="w-3.5 h-3.5 text-sky-600 shrink-0" aria-hidden="true" />;
+  return <BarChart2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />;
+}
+
 function ToolPill({
   icon,
   label,
@@ -1492,7 +2282,7 @@ function ToolPill({
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-xs font-semibold text-slate-700 transition cursor-pointer"
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-9 md:min-h-0 rounded-xl bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-xs font-semibold text-slate-700 transition cursor-pointer"
     >
       {icon}
       <span>{label}</span>

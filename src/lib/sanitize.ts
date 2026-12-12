@@ -10,6 +10,12 @@ const ALLOWED_TAGS = new Set([
   'I',
   'U',
   'S',
+  'SUB',
+  'SUP',
+  'CODE',
+  'PRE',
+  'MARK',
+  'HR',
   'UL',
   'OL',
   'LI',
@@ -25,6 +31,20 @@ const ALLOWED_TAGS = new Set([
   'A',
 ]);
 
+const DANGEROUS_TAGS = new Set([
+  'SCRIPT',
+  'STYLE',
+  'IFRAME',
+  'OBJECT',
+  'EMBED',
+  'SVG',
+  'MATH',
+  'LINK',
+  'META',
+  'NOSCRIPT',
+  'TEMPLATE',
+]);
+
 const ALLOWED_STYLES = new Set([
   'color',
   'background-color',
@@ -32,7 +52,18 @@ const ALLOWED_STYLES = new Set([
   'font-weight',
   'font-style',
   'text-decoration',
+  'font-size',
 ]);
+
+const SAFE_FONT_SIZE_RE = /^\d+(?:\.\d+)?(?:px|rem|em|%)$/;
+
+function isSafeCssValue(prop: string, val: string): boolean {
+  if (!val || /expression|javascript:|url\(/i.test(val)) return false;
+  if (prop === 'font-size') {
+    return SAFE_FONT_SIZE_RE.test(val);
+  }
+  return true;
+}
 
 export function sanitizeHtml(dirty: string): string {
   if (!dirty) return '';
@@ -44,15 +75,35 @@ export function sanitizeHtml(dirty: string): string {
     for (const child of children) {
       if (child.nodeType === Node.ELEMENT_NODE) {
         const el = child as HTMLElement;
-        if (!ALLOWED_TAGS.has(el.tagName)) {
-          // Replace disallowed container tags with their text content, drop scripts/styles completely
-          if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'IFRAME') {
-            el.remove();
-            continue;
-          }
+
+        if (DANGEROUS_TAGS.has(el.tagName)) {
+          el.remove();
+          continue;
+        }
+
+        // Convert legacy <font color="..."> tags from execCommand('foreColor') into safe <span>
+        if (el.tagName === 'FONT') {
           const span = document.createElement('span');
-          span.textContent = el.textContent ?? '';
+          const fontColor = el.getAttribute('color')?.trim();
+          if (fontColor && isSafeCssValue('color', fontColor)) {
+            span.style.color = fontColor;
+          }
+          while (el.firstChild) {
+            span.appendChild(el.firstChild);
+          }
           el.replaceWith(span);
+          cleanNode(span);
+          continue;
+        }
+
+        // Unwrap harmless unknown container tags while preserving sanitized children
+        if (!ALLOWED_TAGS.has(el.tagName)) {
+          const fragment = document.createDocumentFragment();
+          while (el.firstChild) {
+            fragment.appendChild(el.firstChild);
+          }
+          cleanNode(fragment);
+          el.replaceWith(fragment);
           continue;
         }
 
@@ -66,11 +117,7 @@ export function sanitizeHtml(dirty: string): string {
               if (colonIdx === -1) continue;
               const prop = part.slice(0, colonIdx).trim().toLowerCase();
               const val = part.slice(colonIdx + 1).trim();
-              if (
-                ALLOWED_STYLES.has(prop) &&
-                val &&
-                !/expression|javascript:|url\(/i.test(val)
-              ) {
+              if (ALLOWED_STYLES.has(prop) && isSafeCssValue(prop, val)) {
                 safeDecls.push(`${prop}: ${val}`);
               }
             }
@@ -103,4 +150,25 @@ export function sanitizeHtml(dirty: string): string {
 
   cleanNode(template.content);
   return template.innerHTML;
+}
+
+function escapeHtmlText(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export function sanitizePlainTextToHtml(text: string): string {
+  if (!text) return '';
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const paragraphs = normalized.split(/\n{2,}/);
+  if (paragraphs.length === 1) {
+    return escapeHtmlText(normalized).replace(/\n/g, '<br/>');
+  }
+  return paragraphs
+    .map((p) => `<p>${escapeHtmlText(p).replace(/\n/g, '<br/>') || '<br/>'}</p>`)
+    .join('');
 }

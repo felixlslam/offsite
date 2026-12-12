@@ -5,7 +5,10 @@ export type SlideLayoutPresetId =
   | 'two-column'
   | 'sidebar-main'
   | 'grid-2x2'
-  | 'roadmap-chart';
+  | 'roadmap-chart'
+  | 'kpi-metrics'
+  | 'media-story'
+  | 'agenda-timeline';
 
 export interface SlideLayoutPreset {
   id: SlideLayoutPresetId;
@@ -23,6 +26,21 @@ export const SLIDE_LAYOUT_PRESETS: SlideLayoutPreset[] = [
     label: 'Roadmap + Chart',
     description: 'Timeline macro paired with chart',
   },
+  {
+    id: 'kpi-metrics',
+    label: 'KPI Metrics',
+    description: '3 bold stat cards + takeaway banner',
+  },
+  {
+    id: 'media-story',
+    label: 'Media + Story',
+    description: 'Narrative panel + full-height image',
+  },
+  {
+    id: 'agenda-timeline',
+    label: 'Agenda + Timeline',
+    description: 'Session agenda + vertical milestones',
+  },
 ];
 
 export function buildLayoutElements(
@@ -31,6 +49,7 @@ export function buildLayoutElements(
 ): CanvasElement[] {
   const cardBg = isDarkTheme ? 'rgba(255,255,255,0.1)' : '#f8fafc';
   const textColor = isDarkTheme ? '#f8fafc' : '#0f172a';
+  const borderColor = isDarkTheme ? 'rgba(255,255,255,0.18)' : '#e2e8f0';
 
   if (preset === 'title-body') {
     return [
@@ -220,6 +239,187 @@ export function buildLayoutElements(
         textColor,
         borderRadius: 16,
         padding: 20,
+      },
+    ];
+  }
+
+  if (preset === 'kpi-metrics') {
+    return [
+      {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x: 48,
+        y: 36,
+        width: 1184,
+        height: 88,
+        zIndex: 1,
+        html: '<h1>Key Metrics &amp; Outcomes</h1><p>Snapshot of quarter-to-date progress across core goals.</p>',
+        backgroundColor: 'transparent',
+        textColor,
+        borderRadius: 12,
+        padding: 8,
+      },
+      {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x: 48,
+        y: 144,
+        width: 378,
+        height: 312,
+        zIndex: 2,
+        html: '<h1 style="color: #4f46e5">98.4%</h1><h3>Platform Uptime</h3><p>Exceeding SLA target by +0.4 pts with zero Sev-1 incidents.</p>',
+        backgroundColor: cardBg,
+        textColor,
+        borderRadius: 18,
+        padding: 24,
+        borderWidth: 1,
+        borderColor,
+        shadow: 'sm',
+      },
+      {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x: 451,
+        y: 144,
+        width: 378,
+        height: 312,
+        zIndex: 3,
+        html: '<h1 style="color: #059669">+42%</h1><h3>Weekly Active Teams</h3><p>Driven by self-serve onboarding and live templates.</p>',
+        backgroundColor: cardBg,
+        textColor,
+        borderRadius: 18,
+        padding: 24,
+        borderWidth: 1,
+        borderColor,
+        shadow: 'sm',
+      },
+      {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x: 854,
+        y: 144,
+        width: 378,
+        height: 312,
+        zIndex: 4,
+        html: '<h1 style="color: #d97706">14d</h1><h3>Median Cycle Time</h3><p>Down from 23 days after Q1 workflow automation.</p>',
+        backgroundColor: cardBg,
+        textColor,
+        borderRadius: 18,
+        padding: 24,
+        borderWidth: 1,
+        borderColor,
+        shadow: 'sm',
+      },
+      {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x: 48,
+        y: 480,
+        width: 1184,
+        height: 188,
+        zIndex: 5,
+        html: '<blockquote><strong>Key Takeaway:</strong> Double down on activation speed while preserving enterprise reliability in H2.</blockquote>',
+        backgroundColor: isDarkTheme ? 'rgba(99,102,241,0.22)' : '#eef2ff',
+        textColor: isDarkTheme ? '#ffffff' : '#1e1b4b',
+        borderRadius: 18,
+        padding: 24,
+      },
+    ];
+  }
+
+  if (preset === 'media-story') {
+    return [
+      {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x: 48,
+        y: 48,
+        width: 576,
+        height: 624,
+        zIndex: 1,
+        html: '<h1>Customer Story</h1><p>How distributed teams run alignment workshops in half the time.</p><ul><li>Interactive polls &amp; instant sentiment</li><li>Shared visual roadmaps in one deck</li><li>Zero context switching between tools</li></ul><blockquote>&ldquo;Our quarterly offsite felt energized from the very first slide.&rdquo;</blockquote>',
+        backgroundColor: cardBg,
+        textColor,
+        borderRadius: 18,
+        padding: 28,
+        borderWidth: 1,
+        borderColor,
+        shadow: 'sm',
+      },
+      {
+        id: crypto.randomUUID(),
+        type: 'image',
+        x: 648,
+        y: 48,
+        width: 584,
+        height: 624,
+        zIndex: 2,
+        src: '',
+        alt: 'Featured story visual',
+        fit: 'cover',
+        borderRadius: 18,
+        caption: 'Select frame to upload an image or paste a URL',
+        lockAspectRatio: false,
+      },
+    ];
+  }
+
+  if (preset === 'agenda-timeline') {
+    return [
+      {
+        id: crypto.randomUUID(),
+        type: 'text',
+        x: 48,
+        y: 48,
+        width: 420,
+        height: 624,
+        zIndex: 1,
+        html: '<h1>Offsite Agenda</h1><p>Focus areas and owners for our working session.</p><ol><li><strong>Context &amp; Wins</strong> — 20 min</li><li><strong>Architecture Deep Dive</strong> — 40 min</li><li><strong>Q3 Commitments</strong> — 30 min</li></ol>',
+        backgroundColor: isDarkTheme ? 'rgba(99,102,241,0.22)' : '#eef2ff',
+        textColor: isDarkTheme ? '#ffffff' : '#1e1b4b',
+        borderRadius: 18,
+        padding: 24,
+      },
+      {
+        id: crypto.randomUUID(),
+        type: 'timeline',
+        x: 492,
+        y: 48,
+        width: 740,
+        height: 624,
+        zIndex: 2,
+        orientation: 'vertical',
+        granularity: 'date',
+        title: 'Session Schedule & Milestones',
+        events: [
+          {
+            id: crypto.randomUUID(),
+            date: 'Dec 5, 2026',
+            rawValue: '2026-12-05',
+            title: 'Kickoff & Alignment',
+            description: 'Review goals, metrics, and customer feedback',
+            status: 'done',
+            color: '#10b981',
+          },
+          {
+            id: crypto.randomUUID(),
+            date: 'Dec 6, 2026',
+            rawValue: '2026-12-06',
+            title: 'Breakout Workshops',
+            description: 'Small-group design & roadmap prioritization',
+            status: 'current',
+            color: '#6366f1',
+          },
+          {
+            id: crypto.randomUUID(),
+            date: 'Dec 7, 2026',
+            rawValue: '2026-12-07',
+            title: 'Commitments & Next Steps',
+            description: 'Assign owners and lock Q1 deliverables',
+            status: 'upcoming',
+            color: '#f59e0b',
+          },
+        ],
       },
     ];
   }

@@ -7,7 +7,7 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '../../shared/types';
 import { createSession, getAdminKey, listSessions } from '../lib/api';
 import { navigate } from '../lib/router';
@@ -22,17 +22,22 @@ function extractJoinCode(raw: string): string {
 export function Frontpage() {
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
+  const joinInputRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [creating, setCreating] = useState<'blank' | 'demo' | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
 
   useEffect(() => {
     listSessions()
       .then(setSessions)
       .catch(() => {
         // ignore transient fetch errors on initial load
+      })
+      .finally(() => {
+        setSessionsLoading(false);
       });
   }, []);
 
@@ -41,6 +46,7 @@ export function Frontpage() {
     const code = extractJoinCode(joinCode);
     if (code.length < 4) {
       setJoinError('Enter a valid 6-character session code or join link.');
+      joinInputRef.current?.focus();
       return;
     }
     setJoinError(null);
@@ -118,36 +124,51 @@ export function Frontpage() {
                 </p>
               </div>
 
-              <form onSubmit={handleJoinSubmit} className="space-y-3 pt-2">
+              <form onSubmit={handleJoinSubmit} className="space-y-3 pt-2" noValidate>
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <input
+                    ref={joinInputRef}
                     id="join-code-input"
                     name="joinCode"
                     aria-label="Session code or join link"
+                    aria-invalid={Boolean(joinError)}
+                    aria-describedby={joinError ? 'join-code-error' : undefined}
                     type="text"
+                    autoCorrect="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    enterKeyHint="go"
                     value={joinCode}
                     onChange={(e) => {
                       setJoinCode(e.target.value);
                       setJoinError(null);
                     }}
                     placeholder="e.g. K7M4XP or paste join URL"
-                    className="flex-1 rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3.5 text-base font-bold tracking-wider uppercase placeholder:normal-case placeholder:tracking-normal placeholder:font-normal focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400"
+                    className={`flex-1 rounded-2xl border bg-slate-50/70 px-4 py-3.5 text-base font-bold tracking-wider uppercase placeholder:normal-case placeholder:tracking-normal placeholder:font-normal focus:bg-white focus:outline-none focus:ring-2 ${
+                      joinError
+                        ? 'border-rose-400 focus:ring-rose-500/30 focus:border-rose-500'
+                        : 'border-slate-200 focus:ring-indigo-500/30 focus:border-indigo-400'
+                    }`}
                   />
                   <button
                     type="submit"
-                    className="px-6 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer shrink-0"
+                    className="px-6 py-3.5 min-h-11 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer shrink-0"
                   >
                     <span>Join Session</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
-                {joinError && <p className="text-xs font-medium text-rose-600">{joinError}</p>}
+                {joinError && (
+                  <p id="join-code-error" role="alert" className="text-xs font-semibold text-rose-600">
+                    {joinError}
+                  </p>
+                )}
               </form>
             </div>
 
             {liveSessions.length > 0 && (
               <div className="pt-4 border-t border-slate-100 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Live Right Now
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -156,7 +177,7 @@ export function Frontpage() {
                       key={s.id}
                       type="button"
                       onClick={() => navigate(`/join/${s.id}`)}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-semibold transition cursor-pointer"
+                      className="inline-flex items-center gap-2 px-3 py-2 min-h-10 sm:min-h-0 sm:py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-semibold transition cursor-pointer"
                     >
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                       <span className="truncate max-w-[160px]">{s.title}</span>
@@ -171,7 +192,13 @@ export function Frontpage() {
           </div>
 
           {/* Create a Session */}
-          <div className="rounded-3xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-700 text-white shadow-xl shadow-indigo-500/20 p-7 sm:p-8 flex flex-col justify-between space-y-6">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleCreate('blank');
+            }}
+            className="rounded-3xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-700 text-white shadow-xl shadow-indigo-500/20 p-7 sm:p-8 flex flex-col justify-between space-y-6"
+          >
             <div className="space-y-4">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-indigo-100 text-xs font-bold uppercase tracking-wider">
                 <Layers className="w-3.5 h-3.5" />
@@ -191,31 +218,36 @@ export function Frontpage() {
                   name="title"
                   aria-label="Offsite title"
                   type="text"
+                  enterKeyHint="next"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Offsite title (e.g. Q4 Engineering Offsite)"
-                  className="w-full rounded-2xl bg-white/15 border border-white/20 px-4 py-3 text-sm font-semibold text-white placeholder:text-indigo-200/80 focus:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white/40"
+                  className="w-full rounded-2xl bg-white/15 border border-white/25 px-4 py-3 text-sm font-semibold text-white placeholder:text-white/80 focus:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white/40"
                 />
                 <input
                   id="session-description-input"
                   name="description"
                   aria-label="Optional subtitle or agenda summary"
                   type="text"
+                  enterKeyHint="done"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Optional subtitle or agenda summary"
-                  className="w-full rounded-2xl bg-white/10 border border-white/15 px-4 py-2.5 text-sm text-white placeholder:text-indigo-200/70 focus:bg-white/15 focus:outline-none focus:ring-2 focus:ring-white/30"
+                  className="w-full rounded-2xl bg-white/15 border border-white/20 px-4 py-2.5 text-sm text-white placeholder:text-white/75 focus:bg-white/20 focus:outline-none focus:ring-2 focus:ring-white/30"
                 />
-                {createError && <p className="text-xs font-semibold text-rose-200">{createError}</p>}
+                {createError && (
+                  <p role="alert" className="text-xs font-semibold text-rose-200">
+                    {createError}
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <button
-                type="button"
+                type="submit"
                 disabled={creating !== null}
-                onClick={() => void handleCreate('blank')}
-                className="flex-1 py-3.5 px-5 rounded-2xl bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-60"
+                className="flex-1 py-3.5 px-5 min-h-11 rounded-2xl bg-white hover:bg-indigo-50 text-indigo-700 font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-60"
               >
                 <Plus className="w-4 h-4" />
                 <span>{creating === 'blank' ? 'Creating...' : 'Create Blank Session'}</span>
@@ -224,84 +256,108 @@ export function Frontpage() {
                 type="button"
                 disabled={creating !== null}
                 onClick={() => void handleCreate('demo')}
-                className="py-3.5 px-5 rounded-2xl bg-amber-300 hover:bg-amber-200 text-slate-900 font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-60"
+                className="py-3.5 px-5 min-h-11 rounded-2xl bg-amber-300 hover:bg-amber-200 text-slate-900 font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-60"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>{creating === 'demo' ? 'Loading...' : 'Try Demo Offsite'}</span>
               </button>
             </div>
-          </div>
+          </form>
         </section>
 
         {/* Recent Sessions */}
-        {sessions.length > 0 && (
-          <section className="space-y-4">
+        {sessionsLoading ? (
+          <section aria-label="Loading recent sessions" className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-slate-800">Recent Sessions</h2>
-              <span className="text-xs font-medium text-slate-500">
-                {sessions.length} saved on this workspace
-              </span>
+              <div className="h-6 w-36 rounded-lg bg-slate-200/80 animate-pulse" />
+              <div className="h-4 w-28 rounded-md bg-slate-200/70 animate-pulse" />
             </div>
-
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {sessions.map((s) => {
-                const hasLocalAdmin = Boolean(getAdminKey(s.id));
-                return (
-                  <div
-                    key={s.id}
-                    className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col justify-between gap-4 hover:border-indigo-300 transition shadow-2xs"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                          {s.id}
-                        </span>
-                        {s.isPresenting ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Presenting
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-medium text-slate-400">
-                            {s.slideCount} {s.slideCount === 1 ? 'slide' : 'slides'}
-                          </span>
-                        )}
-                      </div>
-                      <h3 className="font-bold text-base text-slate-900 truncate">{s.title}</h3>
-                      {s.description && (
-                        <p className="text-xs text-slate-500 line-clamp-2">{s.description}</p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                      <span className="text-xs text-slate-500">
-                        {s.onlineCount} online · {s.memberCount} joined
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {hasLocalAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/admin/${s.id}`)}
-                            className="inline-flex items-center gap-1 px-3 py-2 min-h-9 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            Admin
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/join/${s.id}`)}
-                          className="px-3.5 py-2 min-h-9 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Join
-                        </button>
-                      </div>
-                    </div>
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4 animate-pulse"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="h-5 w-16 rounded-md bg-slate-200" />
+                    <div className="h-4 w-14 rounded-full bg-slate-100" />
                   </div>
-                );
-              })}
+                  <div className="h-5 w-3/4 rounded-md bg-slate-200" />
+                  <div className="h-8 w-full rounded-md bg-slate-100" />
+                </div>
+              ))}
             </div>
           </section>
+        ) : (
+          sessions.length > 0 && (
+            <section className="space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-extrabold text-slate-800">Recent Sessions</h2>
+                <span className="text-xs font-medium text-slate-600">
+                  {sessions.length} saved on this workspace
+                </span>
+              </div>
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {sessions.map((s) => {
+                  const hasLocalAdmin = Boolean(getAdminKey(s.id));
+                  return (
+                    <div
+                      key={s.id}
+                      className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col justify-between gap-4 hover:border-indigo-300 transition shadow-2xs"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                            {s.id}
+                          </span>
+                          {s.isPresenting ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              Presenting
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-medium text-slate-500">
+                              {s.slideCount} {s.slideCount === 1 ? 'slide' : 'slides'}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-bold text-base text-slate-900 truncate">{s.title}</h3>
+                        {s.description && (
+                          <p className="text-xs text-slate-600 line-clamp-2">{s.description}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        <span className="text-xs text-slate-600">
+                          {s.onlineCount} online · {s.memberCount} joined
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {hasLocalAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/admin/${s.id}`)}
+                              className="inline-flex items-center gap-1 px-3 py-2 min-h-10 sm:min-h-9 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Admin
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/join/${s.id}`)}
+                            className="px-3.5 py-2 min-h-10 sm:min-h-9 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Join
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )
         )}
       </main>
     </div>

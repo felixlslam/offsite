@@ -6,9 +6,10 @@ import {
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import type { QAQuestion } from '../../shared/types';
 import { AvatarBadge } from './AvatarBadge';
+import { ConfirmDialog } from './ConfirmDialog';
 
 function formatRelativeTime(ts: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -39,6 +40,14 @@ export function QAPanel({
 }) {
   const [sortBy, setSortBy] = useState<'top' | 'newest'>('top');
   const [draft, setDraft] = useState('');
+  const [justPosted, setJustPosted] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!justPosted) return;
+    const t = setTimeout(() => setJustPosted(false), 2500);
+    return () => clearTimeout(t);
+  }, [justPosted]);
 
   const sortedQuestions = useMemo(() => {
     const list = [...questions];
@@ -60,6 +69,7 @@ export function QAPanel({
     if (!text || !onAsk) return;
     onAsk(text);
     setDraft('');
+    setJustPosted(true);
   };
 
   return (
@@ -76,10 +86,10 @@ export function QAPanel({
           <button
             type="button"
             onClick={() => setSortBy('top')}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
+            className={`px-3 py-1 min-w-11 min-h-11 sm:min-w-0 sm:min-h-0 text-xs font-semibold rounded-md transition cursor-pointer ${
               sortBy === 'top'
                 ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-500 hover:text-slate-800'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Top
@@ -87,10 +97,10 @@ export function QAPanel({
           <button
             type="button"
             onClick={() => setSortBy('newest')}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition cursor-pointer ${
+            className={`px-3 py-1 min-w-11 min-h-11 sm:min-w-0 sm:min-h-0 text-xs font-semibold rounded-md transition cursor-pointer ${
               sortBy === 'newest'
                 ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-500 hover:text-slate-800'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             Newest
@@ -106,7 +116,7 @@ export function QAPanel({
               <MessageSquarePlus className="w-5 h-5" />
             </div>
             <p className="text-sm font-semibold text-slate-700">No questions yet</p>
-            <p className="text-xs text-slate-400 mt-1">
+            <p className="text-xs text-slate-500 mt-1">
               Ask the first question below or upvote questions from teammates.
             </p>
           </div>
@@ -130,7 +140,7 @@ export function QAPanel({
                     <span className="text-xs font-semibold text-slate-700 truncate">
                       {q.memberName}
                     </span>
-                    <span className="text-[11px] text-slate-400 shrink-0">
+                    <span className="text-[11px] text-slate-500 shrink-0">
                       {formatRelativeTime(q.createdAt)}
                     </span>
                   </div>
@@ -158,16 +168,18 @@ export function QAPanel({
                   <button
                     type="button"
                     disabled={!onToggleVote || !currentMemberId}
+                    aria-pressed={hasVoted}
+                    aria-label={`Upvote question (${q.upvotes.length} ${q.upvotes.length === 1 ? 'vote' : 'votes'})`}
                     onClick={() => onToggleVote?.(q.id)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 min-h-10 sm:min-h-0 rounded-full text-xs font-semibold border transition ${
                       !onToggleVote || !currentMemberId
-                        ? 'bg-slate-50 border-slate-200 text-slate-500 cursor-default'
+                        ? 'bg-slate-50 border-slate-200 text-slate-600 cursor-default'
                         : hasVoted
                           ? 'bg-indigo-600 border-indigo-600 text-white shadow-2xs cursor-pointer'
-                          : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-300 hover:text-indigo-600 cursor-pointer'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300 hover:text-indigo-600 cursor-pointer'
                     }`}
                   >
-                    <ThumbsUp className="w-3 h-3" />
+                    <ThumbsUp className="w-3 h-3" aria-hidden="true" />
                     <span>{q.upvotes.length}</span>
                   </button>
 
@@ -177,33 +189,36 @@ export function QAPanel({
                         type="button"
                         onClick={() => onAdminAction(q.id, q.pinned ? 'unpin' : 'pin')}
                         title={q.pinned ? 'Unpin from screen' : 'Spotlight on screen'}
-                        className={`p-1.5 rounded-lg text-xs transition cursor-pointer ${
+                        aria-label={q.pinned ? 'Unpin from screen' : 'Spotlight on screen'}
+                        className={`p-1.5 min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 rounded-lg text-xs transition cursor-pointer inline-flex items-center justify-center ${
                           q.pinned
                             ? 'bg-indigo-100 text-indigo-700'
-                            : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
+                            : 'text-slate-500 hover:text-indigo-600 hover:bg-indigo-50'
                         }`}
                       >
-                        <Pin className="w-3.5 h-3.5" />
+                        <Pin className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
                         onClick={() => onAdminAction(q.id, 'toggleAnswered')}
                         title={q.answered ? 'Mark unanswered' : 'Mark answered'}
-                        className={`p-1.5 rounded-lg text-xs transition cursor-pointer ${
+                        aria-label={q.answered ? 'Mark unanswered' : 'Mark answered'}
+                        className={`p-1.5 min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 rounded-lg text-xs transition cursor-pointer inline-flex items-center justify-center ${
                           q.answered
                             ? 'bg-emerald-100 text-emerald-700'
-                            : 'text-slate-400 hover:text-emerald-600 hover:bg-emerald-50'
+                            : 'text-slate-500 hover:text-emerald-600 hover:bg-emerald-50'
                         }`}
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                       <button
                         type="button"
-                        onClick={() => onAdminAction(q.id, 'delete')}
+                        onClick={() => setConfirmDeleteId(q.id)}
                         title="Delete question"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                        aria-label="Delete question"
+                        className="p-1.5 min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer inline-flex items-center justify-center"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   )}
@@ -218,33 +233,72 @@ export function QAPanel({
       {onAsk && (
         <form
           onSubmit={handleSubmit}
-          className="p-3 border-t border-slate-200 bg-slate-50/70 shrink-0"
+          className="p-3 border-t border-slate-200 bg-slate-50/70 shrink-0 space-y-1.5"
         >
           <div className="flex items-end gap-2">
             <textarea
+              id="qa-question-input"
+              name="questionText"
+              aria-label="Ask a question for the room"
+              enterKeyHint="send"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  handleSubmit(e);
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  e.currentTarget.form?.requestSubmit();
                 }
               }}
               rows={2}
               maxLength={400}
               placeholder="Ask a question for the room..."
-              className="flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400"
+              className="flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400"
             />
             <button
               type="submit"
               disabled={!draft.trim()}
-              className="h-10 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-sm inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+              aria-label="Send question"
+              title="Send question"
+              className="h-10 min-w-10 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-sm inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
             >
-              <Send className="w-4 h-4" />
+              <Send className="w-4 h-4" aria-hidden="true" />
             </button>
+          </div>
+          <div className="flex items-center justify-between text-[11px] px-0.5">
+            {justPosted ? (
+              <span role="status" aria-live="polite" className="font-semibold text-emerald-700">
+                Question posted!
+              </span>
+            ) : (
+              <span className="text-slate-500">Enter to send · Shift+Enter for new line</span>
+            )}
+            <span
+              aria-live="off"
+              className={`font-mono tabular-nums ${
+                draft.length >= 360 ? 'font-bold text-amber-700' : 'text-slate-500'
+              }`}
+            >
+              {draft.length}/400
+            </span>
           </div>
         </form>
       )}
+
+      <ConfirmDialog
+        open={confirmDeleteId !== null}
+        title="Delete this question?"
+        description="This removes the question and all its upvotes for everyone in the room."
+        confirmLabel="Delete Question"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDeleteId && onAdminAction) {
+            onAdminAction(confirmDeleteId, 'delete');
+          }
+          setConfirmDeleteId(null);
+        }}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
     </div>
   );
 }

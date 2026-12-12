@@ -115,6 +115,8 @@ export interface BaseCanvasElement {
   width: number;
   height: number;
   zIndex: number;
+  locked?: boolean;
+  opacity?: number;
 }
 
 export interface TextElement extends BaseCanvasElement {
@@ -124,6 +126,10 @@ export interface TextElement extends BaseCanvasElement {
   textColor: string;
   borderRadius: number;
   padding: number;
+  borderColor?: string;
+  borderWidth?: number;
+  shadow?: 'none' | 'sm' | 'md';
+  fontSizeScale?: number;
 }
 
 export interface TableElement extends BaseCanvasElement {
@@ -271,6 +277,96 @@ export interface QAQuestion {
   pinned: boolean;
 }
 
+export type AnnotationTool =
+  | 'mouse'
+  | 'select'
+  | 'pen'
+  | 'highlighter'
+  | 'vanishing'
+  | 'line'
+  | 'arrow'
+  | 'rect'
+  | 'ellipse'
+  | 'text'
+  | 'stamp'
+  | 'laser'
+  | 'eraser';
+
+export type AnnotationStampKind =
+  | 'check'
+  | 'cross'
+  | 'star'
+  | 'heart'
+  | 'question'
+  | 'thumbsup';
+
+export interface NormalizedPoint {
+  x: number;
+  y: number;
+}
+
+export interface BaseAnnotationItem {
+  id: string;
+  slideId: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'admin' | 'member';
+  color: string;
+  strokeWidth: number;
+  createdAt: number;
+}
+
+export interface FreehandAnnotation extends BaseAnnotationItem {
+  kind: 'pen' | 'highlighter' | 'vanishing';
+  points: NormalizedPoint[];
+  expiresAt?: number;
+}
+
+export interface ShapeAnnotation extends BaseAnnotationItem {
+  kind: 'line' | 'arrow' | 'rect' | 'ellipse';
+  start: NormalizedPoint;
+  end: NormalizedPoint;
+}
+
+export interface TextAnnotation extends BaseAnnotationItem {
+  kind: 'text';
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+}
+
+export interface StampAnnotation extends BaseAnnotationItem {
+  kind: 'stamp';
+  x: number;
+  y: number;
+  stamp: AnnotationStampKind;
+  size: number;
+}
+
+export type AnnotationItem =
+  | FreehandAnnotation
+  | ShapeAnnotation
+  | TextAnnotation
+  | StampAnnotation;
+
+export interface AnnotationSettings {
+  allowMemberAnnotations: boolean;
+  showAnnotatorNames: boolean;
+}
+
+export interface LaserPointerState {
+  authorId: string;
+  authorName: string;
+  authorRole: 'admin' | 'member';
+  slideId: string;
+  x: number;
+  y: number;
+  color: string;
+  active: boolean;
+  updatedAt: number;
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -284,6 +380,8 @@ export interface Session {
   isPresenting: boolean;
   members: Member[];
   questions: QAQuestion[];
+  annotations: Record<string, AnnotationItem[]>;
+  annotationSettings: AnnotationSettings;
 }
 
 export type PublicSession = Omit<Session, 'adminKey'>;

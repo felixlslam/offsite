@@ -1,20 +1,26 @@
 import {
   BarChart2,
   Clock,
+  Code2,
   Heading1,
   Heading2,
+  Heading3,
   ImagePlus,
   List,
   ListOrdered,
+  Minus,
   Quote,
+  Sparkles,
   Table2,
 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { CanvasElement } from '../../../shared/types';
 
 export type SlashCommandAction =
   | { kind: 'canvas'; elementType: CanvasElement['type'] }
   | { kind: 'format'; command: string; value?: string }
-  | { kind: 'inline-table' };
+  | { kind: 'insert-html'; html: string };
 
 export interface SlashCommandItem {
   id: string;
@@ -25,6 +31,9 @@ export interface SlashCommandItem {
   icon: React.ReactNode;
   action: SlashCommandAction;
 }
+
+const INLINE_TABLE_HTML =
+  '<table><thead><tr><th>Column 1</th><th>Column 2</th><th>Column 3</th></tr></thead><tbody><tr><td>Item A</td><td>Detail</td><td>Status</td></tr><tr><td>Item B</td><td>Detail</td><td>Status</td></tr></tbody></table><p><br/></p>';
 
 export const SLASH_COMMANDS: SlashCommandItem[] = [
   {
@@ -80,6 +89,14 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     action: { kind: 'format', command: 'formatBlock', value: 'H2' },
   },
   {
+    id: 'h3',
+    label: 'Heading 3',
+    description: 'Compact card or section subhead',
+    keywords: ['h3', 'heading', 'small', 'subhead'],
+    icon: <Heading3 className="w-4 h-4 text-slate-600" />,
+    action: { kind: 'format', command: 'formatBlock', value: 'H3' },
+  },
+  {
     id: 'bullets',
     label: 'Bullet List',
     description: 'Create a bulleted list',
@@ -104,12 +121,45 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     action: { kind: 'format', command: 'formatBlock', value: 'BLOCKQUOTE' },
   },
   {
+    id: 'highlight',
+    label: 'Callout Banner',
+    description: 'Insert a pre-formatted key takeaway banner',
+    keywords: ['callout', 'banner', 'takeaway', 'note', 'highlight'],
+    icon: <Sparkles className="w-4 h-4 text-indigo-600" />,
+    action: {
+      kind: 'insert-html',
+      html: '<blockquote><strong>Key Takeaway:</strong> Highlight an important insight here.</blockquote><p><br/></p>',
+    },
+  },
+  {
+    id: 'code-block',
+    label: 'Code Block',
+    description: 'Insert a monospaced code snippet block',
+    keywords: ['code', 'pre', 'snippet', 'monospace'],
+    icon: <Code2 className="w-4 h-4 text-slate-600" />,
+    action: {
+      kind: 'insert-html',
+      html: '<pre><code>// code snippet</code></pre><p><br/></p>',
+    },
+  },
+  {
+    id: 'divider',
+    label: 'Divider Line',
+    description: 'Insert a clean horizontal rule separator',
+    keywords: ['divider', 'hr', 'line', 'separator', 'rule'],
+    icon: <Minus className="w-4 h-4 text-slate-600" />,
+    action: {
+      kind: 'insert-html',
+      html: '<hr/><p><br/></p>',
+    },
+  },
+  {
     id: 'inline-table',
     label: 'Inline Text Table',
     description: 'Insert a 3×3 table inside this text box',
     keywords: ['inline', 'table', 'cells'],
     icon: <Table2 className="w-4 h-4 text-slate-600" />,
-    action: { kind: 'inline-table' },
+    action: { kind: 'insert-html', html: INLINE_TABLE_HTML },
   },
 ];
 
@@ -135,20 +185,41 @@ export function SlashMenu({
   position: { top: number; left: number };
   onSelect: (item: SlashCommandItem) => void;
 }) {
-  if (items.length === 0) return null;
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [measuredHeight, setMeasuredHeight] = useState(320);
+
+  useLayoutEffect(() => {
+    if (menuRef.current) {
+      const rect = menuRef.current.getBoundingClientRect();
+      if (rect.height > 0) {
+        setMeasuredHeight(rect.height);
+      }
+    }
+  }, [items.length]);
+
+  useEffect(() => {
+    const activeBtn = optionRefs.current[selectedIndex];
+    activeBtn?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
+
+  if (items.length === 0 || typeof document === 'undefined') return null;
 
   const menuWidth = 288;
-  const maxLeft = typeof window !== 'undefined' ? window.innerWidth - menuWidth - 16 : position.left;
+  const maxLeft = typeof window !== 'undefined' ? window.innerWidth - menuWidth - 12 : position.left;
   const clampedLeft = Math.max(12, Math.min(position.left, maxLeft));
+  const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 900;
   const clampedTop =
-    typeof window !== 'undefined' && position.top + 320 > window.innerHeight
-      ? Math.max(12, position.top - 320)
-      : position.top;
+    position.top + measuredHeight + 12 > viewportHeight
+      ? Math.max(12, Math.min(position.top - measuredHeight - 28, viewportHeight - measuredHeight - 12))
+      : Math.max(12, position.top);
 
-  return (
+  const menuNode = (
     <div
+      ref={menuRef}
+      data-rich-toolbar="true"
       style={{ top: `${clampedTop}px`, left: `${clampedLeft}px`, width: `${menuWidth}px` }}
-      className="fixed z-[100] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden text-slate-900 animate-slide-in"
+      className="fixed z-[120] rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden text-slate-900 animate-slide-in"
       onMouseDown={(e) => e.preventDefault()}
     >
       <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/80 flex items-center justify-between">
@@ -157,19 +228,28 @@ export function SlashMenu({
         </span>
         <span className="text-[10px] font-mono text-slate-400">↑↓ Enter</span>
       </div>
-      <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
+      <div
+        role="listbox"
+        aria-label="Insert macro or block"
+        className="max-h-72 overflow-y-auto p-1.5 space-y-0.5"
+      >
         {items.map((item, idx) => {
           const active = idx === selectedIndex;
           return (
             <button
               key={item.id}
+              ref={(el) => {
+                optionRefs.current[idx] = el;
+              }}
               type="button"
+              role="option"
+              aria-selected={active}
               onMouseDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                onSelect(item);
               }}
-              className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition cursor-pointer ${
+              onClick={() => onSelect(item)}
+              className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                 active ? 'bg-indigo-50 text-indigo-950' : 'hover:bg-slate-50 text-slate-800'
               }`}
             >
@@ -193,4 +273,6 @@ export function SlashMenu({
       </div>
     </div>
   );
+
+  return createPortal(menuNode, document.body);
 }

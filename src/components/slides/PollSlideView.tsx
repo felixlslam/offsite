@@ -1,5 +1,7 @@
 import { BarChart3, Check, Eye, EyeOff, Lock, Plus, RotateCcw, Trash2, Unlock } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { SLIDE_THEMES, type PollSlide } from '../../../shared/types';
+import { ConfirmDialog } from '../ConfirmDialog';
 
 const OPTION_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#0ea5e9', '#8b5cf6'];
 
@@ -23,6 +25,14 @@ export function PollSlideView({
   }) => void;
 }) {
   const theme = SLIDE_THEMES[slide.theme] ?? SLIDE_THEMES.light;
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [voteFeedback, setVoteFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!voteFeedback) return;
+    const t = setTimeout(() => setVoteFeedback(null), 2500);
+    return () => clearTimeout(t);
+  }, [voteFeedback]);
 
   // Compute vote counts
   const counts: Record<string, number> = {};
@@ -42,6 +52,7 @@ export function PollSlideView({
 
   const handleToggleOption = (optionId: string) => {
     if (mode !== 'member' || slide.isLocked || !onVote) return;
+    const hadPriorVote = myVotes.length > 0;
     if (slide.allowMultiple) {
       const next = myVotes.includes(optionId)
         ? myVotes.filter((id) => id !== optionId)
@@ -50,6 +61,7 @@ export function PollSlideView({
     } else {
       onVote([optionId]);
     }
+    setVoteFeedback(hadPriorVote ? 'Selection updated' : 'Vote recorded');
   };
 
   if (mode === 'edit' && onChangeSlide) {
@@ -105,7 +117,7 @@ export function PollSlideView({
               {onPollControl && totalVoters > 0 && (
                 <button
                   type="button"
-                  onClick={() => onPollControl({ resetVotes: true })}
+                  onClick={() => setConfirmReset(true)}
                   className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -117,10 +129,11 @@ export function PollSlideView({
 
           <div className="space-y-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
+              <label htmlFor="poll-question-input" className="block text-xs font-semibold text-slate-500 mb-1">
                 Poll Question
               </label>
               <input
+                id="poll-question-input"
                 type="text"
                 value={slide.question}
                 onChange={(e) => onChangeSlide({ ...slide, question: e.target.value })}
@@ -130,10 +143,11 @@ export function PollSlideView({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-500 mb-1">
+              <label htmlFor="poll-subtitle-input" className="block text-xs font-semibold text-slate-500 mb-1">
                 Subtitle / Instructions (optional)
               </label>
               <input
+                id="poll-subtitle-input"
                 type="text"
                 value={slide.description ?? ''}
                 onChange={(e) => onChangeSlide({ ...slide, description: e.target.value })}
@@ -164,6 +178,7 @@ export function PollSlideView({
               <div key={opt.id} className="flex items-center gap-2.5">
                 <input
                   type="color"
+                  aria-label={`Option ${idx + 1} color`}
                   value={opt.color}
                   onChange={(e) => {
                     const options = slide.options.map((o) =>
@@ -175,6 +190,7 @@ export function PollSlideView({
                 />
                 <input
                   type="text"
+                  aria-label={`Option ${idx + 1} text`}
                   value={opt.text}
                   onChange={(e) => {
                     const options = slide.options.map((o) =>
@@ -188,6 +204,8 @@ export function PollSlideView({
                 <button
                   type="button"
                   disabled={slide.options.length <= 2}
+                  aria-label={`Remove option ${idx + 1}`}
+                  title="Remove option"
                   onClick={() =>
                     onChangeSlide({
                       ...slide,
@@ -196,7 +214,7 @@ export function PollSlideView({
                   }
                   className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-30 cursor-pointer"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             ))}
@@ -223,12 +241,31 @@ export function PollSlideView({
             </button>
           </div>
         </div>
+
+        <ConfirmDialog
+          open={confirmReset}
+          title="Reset all poll votes?"
+          description="All attendee votes on this poll will be cleared. This cannot be undone."
+          confirmLabel="Reset Votes"
+          tone="danger"
+          onConfirm={() => {
+            setConfirmReset(false);
+            onPollControl?.({ resetVotes: true });
+          }}
+          onCancel={() => setConfirmReset(false)}
+        />
       </div>
     );
   }
 
   // Member or Presenter Live View
   const showBars = mode === 'present' || slide.showResultsLive;
+  const badgeAccent = theme.isDark
+    ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/35'
+    : 'bg-indigo-50 text-indigo-700 border-indigo-200';
+  const lockBadgeAccent = theme.isDark
+    ? 'bg-amber-500/20 text-amber-300'
+    : 'bg-amber-100 text-amber-800';
 
   return (
     <div
@@ -236,14 +273,18 @@ export function PollSlideView({
     >
       <div className="w-full max-w-4xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-500 border border-indigo-500/25 text-xs font-bold uppercase tracking-wider">
-            <BarChart3 className="w-3.5 h-3.5" />
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-bold uppercase tracking-wider ${badgeAccent}`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
             Live Poll
           </div>
           <div className="flex items-center gap-2">
             {slide.isLocked && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/20 text-amber-500 text-xs font-semibold">
-                <Lock className="w-3.5 h-3.5" />
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${lockBadgeAccent}`}
+              >
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                 Voting Locked
               </span>
             )}
@@ -265,11 +306,27 @@ export function PollSlideView({
             </p>
           )}
           {mode === 'member' && !slide.isLocked && (
-            <p className={`mt-1.5 text-xs font-medium ${theme.mutedTextClass}`}>
-              {slide.allowMultiple
-                ? 'Select one or more options below.'
-                : 'Click an option to cast or change your vote.'}
-            </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-3">
+              <p className={`text-xs font-medium ${theme.mutedTextClass}`}>
+                {slide.allowMultiple
+                  ? 'Select one or more options below.'
+                  : 'Click an option to cast or change your vote.'}
+              </p>
+              {voteFeedback && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold animate-slide-in ${
+                    theme.isDark
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-emerald-100 text-emerald-800'
+                  }`}
+                >
+                  <Check className="w-3 h-3" aria-hidden="true" />
+                  {voteFeedback}
+                </span>
+              )}
+            </div>
           )}
         </div>
 
@@ -291,6 +348,7 @@ export function PollSlideView({
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={isSelected}
                 disabled={mode !== 'member' || slide.isLocked}
                 onClick={() => handleToggleOption(opt.id)}
                 className={`relative w-full text-left rounded-2xl border p-4 md:p-5 overflow-hidden transition ${
@@ -323,7 +381,7 @@ export function PollSlideView({
                     >
                       {isSelected && <Check className="w-3 h-3 text-white stroke-[3]" />}
                     </span>
-                    <span className="text-base md:text-lg font-bold truncate">
+                    <span className="text-base md:text-lg font-bold break-words leading-snug">
                       {opt.text}
                     </span>
                   </div>

@@ -46,8 +46,9 @@ export function QASlideView({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1">Slide Title</label>
+            <label htmlFor="qa-slide-title" className="block text-xs font-semibold text-slate-500 mb-1">Slide Title</label>
             <input
+              id="qa-slide-title"
               type="text"
               value={slide.title}
               onChange={(e) => onChangeSlide({ ...slide, title: e.target.value })}
@@ -56,10 +57,11 @@ export function QASlideView({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1">
+            <label htmlFor="qa-slide-prompt" className="block text-xs font-semibold text-slate-500 mb-1">
               Main Stage Prompt
             </label>
             <input
+              id="qa-slide-prompt"
               type="text"
               value={slide.prompt}
               onChange={(e) => onChangeSlide({ ...slide, prompt: e.target.value })}
@@ -68,10 +70,11 @@ export function QASlideView({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-500 mb-1">
+            <label htmlFor="qa-slide-subtitle" className="block text-xs font-semibold text-slate-500 mb-1">
               Subtitle (optional)
             </label>
             <input
+              id="qa-slide-subtitle"
               type="text"
               value={slide.subtitle ?? ''}
               onChange={(e) => onChangeSlide({ ...slide, subtitle: e.target.value })}
@@ -88,14 +91,23 @@ export function QASlideView({
     );
   }
 
+  const badgeClass = theme.isDark
+    ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30'
+    : 'bg-indigo-50 text-indigo-700 border-indigo-200';
+  const answeredBadgeClass = theme.isDark
+    ? 'bg-emerald-500/20 text-emerald-300'
+    : 'bg-emerald-100 text-emerald-800';
+
   return (
     <div
       className={`w-full h-full overflow-y-auto p-6 md:p-10 ${theme.bgClass} ${theme.textClass}`}
     >
       <div className="w-full max-w-5xl mx-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-400 border border-indigo-400/30 text-xs font-bold uppercase tracking-wider">
-            <MessageSquare className="w-3.5 h-3.5" />
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-bold uppercase tracking-wider ${badgeClass}`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
             Q&amp;A Spotlight
           </div>
           <span
@@ -141,12 +153,12 @@ export function QASlideView({
 
             <p className="text-xl md:text-3xl font-bold leading-snug">{pinned.text}</p>
 
-            <div className="flex items-center justify-between pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <button
                 type="button"
                 disabled={!onToggleVote || !currentMemberId}
                 onClick={() => onToggleVote?.(pinned.id)}
-                className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-bold border transition ${
+                className={`inline-flex items-center gap-2 px-4 py-1.5 min-h-9 whitespace-nowrap shrink-0 rounded-full text-sm font-bold border transition ${
                   currentMemberId && pinned.upvotes.includes(currentMemberId)
                     ? 'bg-indigo-500 border-indigo-400 text-white cursor-pointer'
                     : `${theme.surfaceClass} ${theme.borderClass} ${
@@ -154,23 +166,23 @@ export function QASlideView({
                       }`
                 }`}
               >
-                <ThumbsUp className="w-4 h-4" />
-                <span>{pinned.upvotes.length} votes</span>
+                <ThumbsUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{pinned.upvotes.length} {pinned.upvotes.length === 1 ? 'vote' : 'votes'}</span>
               </button>
 
               {mode === 'present' && onAdminAction && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onAdminAction(pinned.id, 'toggleAnswered')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 min-h-9 whitespace-nowrap rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-semibold cursor-pointer"
                   >
                     {pinned.answered ? 'Mark Unanswered' : 'Mark Answered'}
                   </button>
                   <button
                     type="button"
                     onClick={() => onAdminAction(pinned.id, 'unpin')}
-                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 min-h-9 whitespace-nowrap rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
                   >
                     Unpin
                   </button>
@@ -207,7 +219,7 @@ export function QASlideView({
                         <span className="text-xs font-bold truncate">{q.memberName}</span>
                       </div>
                       {q.answered && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400">
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${answeredBadgeClass}`}>
                           Answered
                         </span>
                       )}
@@ -215,12 +227,14 @@ export function QASlideView({
                     <p className="text-sm md:text-base font-medium leading-relaxed">{q.text}</p>
                   </div>
 
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
                       disabled={!onToggleVote || !currentMemberId}
+                      aria-pressed={voted}
+                      aria-label={`Upvote question (${q.upvotes.length} ${q.upvotes.length === 1 ? 'vote' : 'votes'})`}
                       onClick={() => onToggleVote?.(q.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 min-h-10 sm:min-h-9 min-w-[52px] justify-center whitespace-nowrap rounded-full text-xs font-bold border transition ${
                         voted
                           ? 'bg-indigo-500 border-indigo-400 text-white cursor-pointer'
                           : `${theme.borderClass} ${
@@ -230,7 +244,7 @@ export function QASlideView({
                             }`
                       }`}
                     >
-                      <ThumbsUp className="w-3.5 h-3.5" />
+                      <ThumbsUp className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>{q.upvotes.length}</span>
                     </button>
 
@@ -238,9 +252,13 @@ export function QASlideView({
                       <button
                         type="button"
                         onClick={() => onAdminAction(q.id, 'pin')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 text-xs font-semibold cursor-pointer"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 min-h-10 sm:min-h-9 whitespace-nowrap rounded-lg text-xs font-semibold cursor-pointer ${
+                          theme.isDark
+                            ? 'bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300'
+                            : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700'
+                        }`}
                       >
-                        <Pin className="w-3 h-3" />
+                        <Pin className="w-3 h-3" aria-hidden="true" />
                         Spotlight
                       </button>
                     )}
